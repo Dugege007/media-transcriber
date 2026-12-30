@@ -134,7 +134,7 @@ function drawSide() {
     <div><div class="navlabel">最近系列${tool('newSeries','新建系列','plus','','sm')}</div>
     ${Object.entries(db.series).slice(-6).reverse().map(([k,v])=>`<button class="nav ${ui.series===k?'active':''}" ${attr('collection',k)}><i class="pin" style="--tone:${tone(k)}"></i><span class="truncate">${esc(v.title)}</span></button>`).join('')||`<button class="nav" ${attr('newSeries')}>${icon('plus',16)}新建系列</button>`}</div>
     <div class="sidebottom">${nav('settings')}
-    <div class="sidehint"><span class="dot ${cfg.local?'':'amber'}"></span>${cfg.local?'本地转写已就绪':'本地转写待配置'} · v${esc(boot.version)}</div></div>`
+    <div class="sidehint"><span class="dot ${cfg.ready.ffmpeg?'':'amber'}"></span>${cfg.local?'本地转写已就绪':cfg.ready.ffmpeg?(cfg.api?'已配置在线服务':'可导入媒体'):'媒体组件待配置'} · v${esc(boot.version)}</div></div>`
 }
 function topbar() {
   header.innerHTML=`${tool('menu','菜单','menu','','mobile')}

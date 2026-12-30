@@ -79,7 +79,9 @@ class Online:
     def settings(self):
         cfg = self.vault.settings()
         local = []
-        if core.tool("whisper-cli", False):
+        engine = core.tool("whisper-cli", False)
+        if engine and (not Path(engine).is_relative_to(self.components.path)
+                       or self.components.inspect()["ready"]["whisper"]):
             for model in self.components.models():
                 local.append(dict(id="local-"+model, name="本机 Whisper "+model, provider="local",
                                   model=model, endpoint="", revision=model))
@@ -124,8 +126,11 @@ class Online:
         for c in configs:
             local = c["provider"] == "local"
             if local:
+                engine = Path(core.tool("whisper-cli"))
+                if engine.is_relative_to(self.components.path):
+                    self.components.ensure("whisper")
                 identity = [c["id"], language, core.fingerprint(Path(self.components.models()[c["model"]])),
-                            core.fingerprint(Path(core.tool("whisper-cli")))]
+                            core.fingerprint(engine)]
             else:
                 identity = [c[k] for k in ("id", "endpoint", "model", "provider")]
             job = digest(encoded([identity, info["sha256"], cuts, version]))
@@ -207,6 +212,11 @@ class Online:
                 finally:
                     core.progress.reset(token)
 
+            # Prepare every receipt directory before a lane can incur charges.
+            # This also avoids resolving the shared parent as another lane creates it.
+            for lane in lanes:
+                if lane["provider"] != "local":
+                    child(folder, "remote-asr", lane["job"]).mkdir(parents=True, exist_ok=True)
             results, failures = [], []
             with ThreadPoolExecutor(max_workers=len(lanes)) as pool:
                 futures = [pool.submit(run, c) for c in lanes]

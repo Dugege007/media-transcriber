@@ -65,10 +65,10 @@ function processing(){
   const speakers=$('#split')?.checked?Number($('#count').value==='more'?$('#countExtra').value:$('#count').value):null
   return {mode:$('#mode').value,model:$('#mode').dataset.model,speakers,lang:$('#lang').value}
 }
-let chosen=[],inflight=null,shouldAbort=false
+let chosen=[],inflight=null,shouldAbort=false,skipped=0
 function listFiles() {
-  $('#filesList').innerHTML=chosen.map(f=>`<div class="split"><span class="truncate">${esc(f.name)}</span><small>${(f.size/1048576).toFixed(1)} MB</small></div>`).join('')
-  $('#fileHint').textContent=chosen.length?`已选 ${chosen.length} 个文件，点击重新选择`:'点击选择或拖入音频、视频'
+  $('#filesList').innerHTML=chosen.map(f=>`<div class="split"><span class="truncate">${esc(f.webkitRelativePath||f.name)}</span><small>${(f.size/1048576).toFixed(1)} MB</small></div>`).join('')
+  $('#fileHint').textContent=chosen.length?`已选 ${chosen.length} 个文件${skipped?'，跳过 '+skipped+' 个其他文件':''}，点击重新选择`:'点击选择或拖入音频、视频'
 }
 function upload(file,options,i,total){
   return new Promise((resolve,reject)=>{
@@ -96,6 +96,19 @@ function upload(file,options,i,total){
 }
 handlers.abortUpload=()=>{shouldAbort=true;inflight?.abort()}
 handlers.pick=()=>$('#incoming').click()
+const directory=document.createElement('input')
+directory.type='file'
+directory.multiple=true
+directory.setAttribute('webkitdirectory','')
+directory.onchange=()=>{
+  const files=[...directory.files],extensions=$('#incoming').accept.split(',')
+  const media=files.filter(f=>extensions.some(s=>f.name.toLowerCase().endsWith(s)) &&
+    !f.webkitRelativePath.split('/').some(name=>name.startsWith('.')))
+  directory.value=''
+  if(!media.length||media.length>100)return fail(new Error('请选含 1 到 100 个音视频的文件夹，过多时可选择子目录。'))
+  receive(media,files.length-media.length)
+}
+handlers.pickFolder=()=>directory.click()
 handlers.import=(source='')=>{
   if(modal.open)shutdownModal()
   if(source!=='dropped')chosen=[]
@@ -107,7 +120,7 @@ handlers.import=(source='')=>{
   }
   popup('导入音视频',`${tabs('import',{files:'本地文件',url:'视频链接'},fromURL?'url':'files')}
     ${fromURL?field('视频链接或 BV 号 · 每行一条','<textarea id="url" rows="4" required autofocus placeholder="https://…" maxlength="204900"></textarea>','支持哔哩哔哩、YouTube。每批最多 100 条，重复单集将合并。仅下载有权使用的内容。'):
-      `<button class="dropzone" type="button" ${attr('pick')}>${icon('upload',28)}<b id="fileHint"></b><small>支持多选 · MP3、M4A、WAV、MP4、MKV 等</small></button><div id="filesList"></div>`}
+      `<button class="dropzone" type="button" ${attr('pick')}>${icon('upload',28)}<b id="fileHint"></b><small>支持多选 · MP3、M4A、WAV、MP4、MKV 等</small></button><div class="row">${btn('pickFolder','选择文件夹','folder','tiny')}<small>含子目录 · 每批最多 100 个音视频</small></div><div id="filesList"></div>`}
     ${seriesField(ui.series)}${processFields()}
     <div class="notice green">原件将保存到本机资料库，随后提取音轨。${fromURL?'网站限制可能导致下载失败，可改用合法获取的完整文件。':'批量文件将使用相同配置。'}</div>
     <div id="uploading" hidden><p id="uploadName" class="wrap"></p><progress id="progress" value="0" max="1"></progress>${linkBtn('abortUpload','停止后续传输')}</div>`,'开始导入',async()=>{
@@ -143,8 +156,9 @@ handlers.import=(source='')=>{
   bindGroup()
   bindProcess()
 }
-function receive(files) {
+function receive(files,ignored=0) {
   if(!files.length || modal.hasAttribute('aria-busy'))return
+  skipped=ignored
   chosen=[...files]
   if(modal.open && $('#fileHint'))listFiles()
   else handlers.import('dropped')

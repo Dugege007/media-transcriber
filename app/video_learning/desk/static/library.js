@@ -4,25 +4,94 @@ function lineItem(g,title,note,op,id='',end='') {
   return `<${tag} class="optline" ${op?attr(op,id)+' type="button"':''}>${ill(g)}
     <span class="grow"><strong>${esc(title)}</strong><small>${esc(note)}</small></span>${end|| (op?icon('right',16):'')}</${tag}>`
 }
-function modelStatus(){
-  if(cfg.local) return `<div class="between"><h2>本机环境</h2>${pill('可以开始')}</div>
-    ${lineItem('mic','转写服务',cfg.cloud.options[0]?.name||'Whisper · '+cfg.model,'settings','cloud',pill('默认'))}
-    ${lineItem('people','多说话人','分辨发言人和匹配常驻人物','settings','local',cfg.ready.speakers?pill('就绪'):pill('可选','neutral'))}
-    ${lineItem('link','链接下载','哔哩哔哩、YouTube','settings','local',cfg.ready.downloader?pill('就绪'):pill('可选','neutral'))}`
-  return `<div class="between"><h2>设置转写方式</h2>${pill('首次配置','wait')}</div>
-    ${lineItem('device','在这台电脑上转写','检测缺少的组件，自选轻量或标准模型','settings','local')}
-    ${lineItem('globe','设置转写服务','添加豆包、百炼、OpenAI 等服务或选择本机模型','settings','cloud')}
-    ${lineItem('lock','仅整理已有字幕','安装音视频组件后，即可导入文件和字幕','settings','local')}`
+const learningGoals={
+  local:['device','我想本地转写','安装轻量组件，在这台电脑上处理录音。'],
+  subtitle:['notes','用已有字幕','只需 FFmpeg，导入后添加 SRT 或 VTT。'],
+  cloud:['globe','使用在线服务','先配置服务，确认发送前不上传音频。'],
+  ai:['link','连接 AI','查询已有文字，无需装语音模型。']
+}
+function goalPicker(){
+  return `<div class="between"><h2>第一次使用</h2>${linkBtn('tutorial','跳过','skip')}</div>
+    ${Object.entries(learningGoals).map(([id,[g,title,note]])=>lineItem(g,title,note,'tutorial',id)).join('')}`
+}
+function nextStep(goal){
+  if(goal==='ai')return lineItem('link','连接 AI 平台','先确认授权范围，再将配置添加到信任的客户端。','settings','ai')
+  if(goal==='cloud'&&!cfg.api)return lineItem('globe','添加转写服务','使用自己的密钥，核对服务商和模型。','settings','cloud')
+  if(!cfg.ready.ffmpeg||goal==='local'&&!cfg.local)return lineItem('device','准备本机组件',
+    goal==='local'?'先选轻量，安装完成后回到资料库。':'只需选择「仅导入 / 在线」，无需 Whisper。','settings','local')
+  if(tasks.some(active))return lineItem('queue','查看任务进度','等待当前处理完成，无需再次导入。','nav','queue')
+  if(!db.items.length)return lineItem('upload','导入一份媒体',
+    goal==='local'?'在处理方式中选择本地转写。':'选择「仅保存原件与音轨」，完成后打开资料。','tutorialImport',goal)
+  const current=db.items.find(i=>i.id===tasks.find(t=>t.episode)?.episode)||db.items[0]
+  const action=current.track?'点击原话回听，校对后导出 Markdown 或 SRT。':
+    goal==='subtitle'?'选择「导入字幕」，添加已有文字。':goal==='cloud'?'选择「转写服务」，检查请求和费用后再确认。':'选择「本机处理」进行转写。'
+  return lineItem('folder',current.title,action,'open',current.id)
+}
+function tutorialPanel(){
+  const goal=cfg.tutorial
+  if(!learningGoals[goal])return ''
+  return `<div class="between"><h2>${esc(learningGoals[goal][1])}</h2>
+    <div class="actions">${linkBtn('guide','换目标')}${linkBtn('tutorial','结束引导','skip')}</div></div>
+    ${nextStep(goal)}
+    ${goal==='ai'?'':`<small>准备组件 → 导入 → 回听与校对 → 导出</small>`}`
 }
 function welcome() {
+  const help=cfg.tutorial==='skip'
   return `<div class="hero">${coast()}<span class="eyebrow">${icon('sound',19)} 本机资料库</span>
     <h2>从一段声音开始</h2><p>把播客、访谈和视频整理成可回听的逐字稿。<br class="hide-sm">标记发言人，在原话旁留下你的想法。</p>
     <div class="actions">${btn('import','导入文件','upload') }${btn('import','粘贴链接','link','ghost','url')}</div></div>
-    <div class="startgrid"><section class="panel"><h2>第一次使用</h2>
-    ${lineItem('folder','添加一份音视频','直接拖放文件，或粘贴有权下载的单集链接。','import')}
-    ${lineItem('series','整理系列节目','为同一档节目建一个系列，后续各期可复用主持人样本。','newSeries')}
-    ${lineItem('notes','边听边做笔记','点击原话回听，记下时间点，再导出为 Markdown。','guide')}</section>
-    <section class="panel">${modelStatus()}</section></div>`
+    <div class="startgrid"><section class="panel">${help?lineItem('help','使用指南','重开向导，选择转写或整理方式。','guide'):tutorialPanel()||goalPicker()}</section>
+    <section class="panel"><h2>先试一试</h2>
+    ${lineItem('play','用示例回听、改字和导出','浏览器内的短音效与示例字幕，不写入资料库。','demo')}
+    ${lineItem('folder','本机资料库',cfg.home,'settings','local')}
+    ${lineItem('lock','隐私与联网','本机转写不会上传录音。下载组件或使用在线服务可能联网。','guide')}</section></div>`
+}
+handlers.tutorial=async goal=>{
+  await api('tutorial',{goal})
+  cfg.tutorial=goal
+  shutdownModal()
+  await openView('library')
+}
+handlers.tutorialImport=goal=>{
+  handlers.import()
+  const mode=$('#mode')
+  if(mode){mode.value=goal==='local'?'local':'only';mode.onchange()}
+}
+// Two short, synthetic taps. The accompanying captions are authored examples, not ASR output.
+function demoSound(){
+  const rate=16000, n=rate*4, buffer=new ArrayBuffer(44+n*2), view=new DataView(buffer)
+  const str=(i,t)=>[...t].forEach((c,j)=>view.setUint8(i+j,c.charCodeAt(0)))
+  const u32=(i,v)=>view.setUint32(i,v,true),u16=(i,v)=>view.setUint16(i,v,true)
+  str(0,'RIFF');u32(4,n*2+36);str(8,'WAVEfmt ');u32(16,16);u16(20,1);u16(22,1)
+  u32(24,rate);u32(28,rate*2);u16(32,2);u16(34,16);str(36,'data');u32(40,n*2)
+  for(const t of [.2,2.2,2.5]){
+    for(let i=0;i<rate*.14;i++){
+      view.setInt16(44+(t*rate+i)*2,(Math.random()-.5)*13000*Math.exp(-i/380),true)
+    }
+  }
+  return URL.createObjectURL(new Blob([buffer],{type:'audio/wav'}))
+}
+handlers.demo=()=>{
+  const url=demoSound()
+  popup('试一试回听和导出',`<p>本机生成的敲击音，字幕为手写示例。点时间回听，改正第二行的次数后导出。关闭后示例即清空。</p>
+    <div class="player"><audio id="demoAudio" controls src="${url}"></audio></div>
+    <div class="actions">${btn('demoPlay','00:00','play','tiny','0')}<input class="grow" id="demoFirst" required aria-label="第一行字幕" value="敲击一次"></div>
+    <div class="actions">${btn('demoPlay','00:02','play','tiny','2')}<input class="grow" id="demoSecond" required aria-label="第二行字幕" value="敲击一次"></div>`,
+    '导出示例 SRT',()=>{
+      const srt=`1\n00:00:00,000 --> 00:00:02,000\n${$('#demoFirst').value}\n\n2\n00:00:02,000 --> 00:00:04,000\n${$('#demoSecond').value}\n`
+      const a=document.createElement('a')
+      a.download='回听练习-示例.srt'
+      a.href=URL.createObjectURL(new Blob([srt],{type:'text/plain;charset=utf-8'}))
+      a.click()
+      setTimeout(()=>URL.revokeObjectURL(a.href),60000)
+    })
+  modal.addEventListener('close',()=>URL.revokeObjectURL(url),{once:true})
+}
+handlers.demoPlay=async at=>{
+  const audio=$('#demoAudio')
+  audio.currentTime=Number(at)
+  audio.ontimeupdate=()=>{if(audio.currentTime>=Number(at)+2)audio.pause()}
+  await audio.play()
 }
 function wave(key){
   const offset=String(key).charCodeAt(0)
@@ -54,12 +123,13 @@ renderers.library=()=>{
     db.notes.some(n=>n.episode===x.id&&includes(n.body,ui.query))))
   const grid=ui.layout==='grid'
   const title=series?seriesName(series):'资料库'
-  const actions=series?btn('seriesEdit','系列设置','settings','tiny',series):''
+  const actions=series?btn('seriesEdit','系列设置','settings','tiny',series):btn('guide','使用指南','help','tiny')
   const amount=selected.length+' 份资料 · '+selected.filter(x=>x.tracks).length+' 份已有逐字稿'
   const intro=heading(title,selected.length?amount:'',actions)
   const note=tasks.some(active)?`<div class="notice green between">${tasks.filter(active).length} 项任务正在处理 ${linkBtn('nav','查看进度','queue')}</div>`:''
   if(!series&&!db.items.length&&!ui.query){page.innerHTML=intro+note+welcome();return}
-  page.innerHTML=intro+note+`<div class="filters">${tabs('kind',{all:'全部',audio:'音频',video:'视频',pending:'待转写'},ui.kind,'seg')}
+  const hint=!series&&!ui.query&&learningGoals[cfg.tutorial]?`<section class="sheet">${tutorialPanel()}</section>`:''
+  page.innerHTML=intro+note+hint+`<div class="filters">${tabs('kind',{all:'全部',audio:'音频',video:'视频',pending:'待转写'},ui.kind,'seg')}
     <div class="actions"><small>${items.length} 项</small>${tool('layout',grid?'切换为列表':'切换为网格',grid?'list':'grid') }${linkBtn('refresh','刷新')}</div></div>
     ${items.length?`<div class="${grid?'cardgrid':'stack'}">${items.map(i=>card(i,grid)).join('')}</div>`:
     selected.length||ui.query?empty('search','没有找到对应资料','换一个关键词或清除筛选再试。',btn('reset','清除筛选')):
@@ -73,7 +143,7 @@ handlers.layout=()=>{
   renderers.library()
 }
 handlers.settings=config=>{shutdownModal();return openView('settings',{config})}
-handlers.guide=()=>popup('如何学习一期节目',`<div>
+handlers.guide=()=>popup('使用指南',`<div>${goalPicker()}${lineItem('play','试用回听示例','无需安装，也不需要联网。','demo')}</div><div>
   ${lineItem('device','1　选处理方式','在设置中检查本机组件。使用本地转写时，导入的录音只在这台电脑上处理。','settings','local')}
   ${lineItem('upload','2　添加节目','导入文件或单集链接。多人节目勾选分辨说话人，人数已知时可指定。已知字幕也可单独导入。')}
   ${lineItem('person','3　认领发言人','在本期人物里试听片段、填写姓名。为常驻人物勾选记住声音，下一期加入同一系列后自动比对。')}
@@ -180,7 +250,8 @@ handlers.note=id=>{
 }
 const jobStates={queued:'排队',running:'处理中',done:'完成',stopping:'停止中',cancelled:'已停止',failed:'需处理'}
 renderers.queue=()=>{
-  page.innerHTML=heading('处理任务','按任务排队，同一任务内多路并行。进度从慢到快排列，悬停或轻触可看详情。',btn('refresh','刷新','','tiny'))+
+  const back=learningGoals[cfg.tutorial]?btn('nav','继续引导','library','tiny pale','library'):''
+  page.innerHTML=heading('处理任务','按任务排队，同一任务内多路并行。进度从慢到快排列，悬停或轻触可看详情。',`<div class="actions">${back}${btn('refresh','刷新','','tiny')}</div>`)+
     (tasks.length?`<div class="stack">${tasks.map(t=>`<article class="sheet">
       <div class="between"><div class="row grow">${ill(t.state==='done'?'check':active(t)?'clock':'queue')}
       <div class="name"><h3>${esc(t.title)}</h3><small>${date(t.created)}</small></div></div>

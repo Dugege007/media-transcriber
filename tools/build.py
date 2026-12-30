@@ -16,11 +16,14 @@ APP = ROOT / "app"
 RUNTIME_URL = "https://www.python.org/ftp/python/3.14.11/python-3.14.11-embed-amd64.zip"
 RUNTIME_SHA = "52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964"
 CORE = "__init__ core diarizer editions jobs media sources speakers tracks windows".split()
-DESK = "__init__ bridge catalog components credentials identity online providers reconcile review server service tasks timing vectors".split()
-STATIC = "index.html ui.css logo.svg icons.js app.js library.js setup.js ingest.js reading.js profiles.js speech.js review.js".split()
+DESK = ("__init__ assessment batch bridge catalog components connections credentials identity maintenance modules "
+        "online providers reconcile remote review server service tasks timing updates vectors").split()
+STATIC = ("index.html ui.css logo.svg icons.js app.js library.js setup.js ingest.js reading.js "
+          "profiles.js speech.js review.js connections.js updates.js").split()
 DOCS = ("README.md", "CHANGELOG.md", "docs/guide.md", "docs/development.md",
         "docs/media-transcriber/SKILL.md")
-TESTS = ("support.py", "test_media.py", "test_studio_desk.py", "test_studio_profiles.py",
+TESTS = ("support.py", "test_assessment.py", "test_batch.py", "test_components.py","test_connections.py",
+         "test_maintenance.py", "test_updates.py", "test_media.py", "test_studio_desk.py", "test_studio_profiles.py",
          "test_studio_release.py", "test_studio_speech.py", "test_video_learning_windows.py")
 VERSION = json.loads((APP / "video_learning/desk/version.json").read_text(encoding="utf-8"))["version"]
 PREFIX = "media-transcriber-" + VERSION
@@ -38,7 +41,7 @@ def source_file(path, parent):
 def sources():
     if not re.fullmatch(r"\d+\.\d+\.\d+", VERSION):
         raise ValueError("版本号无效")
-    paths = ["studio.py", "shortcut.py"] + [f"video_learning/{m}.py" for m in CORE]
+    paths = ["studio.py", "shortcut.py", "maintenance.py"] + [f"video_learning/{m}.py" for m in CORE]
     paths += [f"video_learning/desk/{m}.py" for m in DESK]
     paths += [f"video_learning/desk/{m}.json" for m in ("version","packages")]
     paths += [f"video_learning/desk/static/{p}" for p in STATIC]
@@ -105,18 +108,68 @@ def archive(out, name, files):
     return {"file":str(dest),"sha256":sha256(payload).hexdigest(),"files":len(entries),"bytes":len(payload)}
 
 
-def build(out, runtime_file=None):
+ASSETS = {"source":"-源码.zip", "portable":"-Windows-x64.zip", "setup":"-Windows-x64-Setup.exe"}
+
+
+def release_files(out, commit):
+    if commit is not None and not re.fullmatch(r"[0-9a-f]{40}",commit):
+        raise ValueError("请提供完整提交哈希")
+    assets = []
+    for kind, suffix in ASSETS.items():
+        path = out/(PREFIX+suffix)
+        if not path.is_file() or path.is_symlink() or not path.stat().st_size:
+            raise ValueError("缺少有效附件 " + path.name)
+        data = path.read_bytes()
+        assets.append(dict(name=path.name, kind=kind, bytes=len(data), sha256=sha256(data).hexdigest()))
+    manifest = dict(schema=1, repository="Dugege007/media-transcriber", version=VERSION, commit=commit,
+                    platform="Windows-x64", channel="candidate", signed=False, assets=assets)
+    return {"SHA256SUMS.txt":"".join(a["sha256"]+"  "+a["name"]+"\n" for a in assets).encode(),
+            "release.json":(json.dumps(manifest, ensure_ascii=False, indent=2)+"\n").encode()}
+
+
+def verify_release(out, commit=None):
+    record = json.loads((out/"release.json").read_bytes())
+    for name, data in release_files(out,commit if commit is not None else record["commit"]).items():
+        path = out/name
+        if path.is_symlink() or path.read_bytes() != data:
+            raise ValueError("候选包、摘要或版本信息不匹配 " + name)
+    return record
+
+
+def build(out, runtime_file=None, commit=None):
     out.mkdir(parents=True,exist_ok=True)
     base=sources()
     source=base.copy()
-    source.update({p:source_file(ROOT/p,ROOT) for p in ("tools/build.py","tools/smoke.py")})
+    source.update({p:source_file(ROOT/p,ROOT) for p in
+                   ("tools/build.py","tools/smoke.py","tools/installer.py","tools/installer.cs")})
     source.update({"tests/"+f: source_file(ROOT/"tests"/f, ROOT) for f in TESTS})
     results=[archive(out,PREFIX+"-源码",source)]
     if runtime_file:
-        portable={**base,**runtime(runtime_file),"media-transcriber.ico":icon(),
+        embedded=runtime(runtime_file)
+        if __package__:
+            from .installer import build_manager, build_installer
+        else:
+            from installer import build_manager, build_installer
+        ico=icon()
+        portable={**base,**embedded,"media-transcriber.ico":ico,
+                  "维护音视频转写助手.exe":build_manager(ico),
                   "打开音视频转写助手.cmd":launcher("studio.py"," --isolated open"),
                   "创建桌面快捷方式.cmd":launcher("shortcut.py")}
         results.append(archive(out,PREFIX+"-Windows-x64",portable))
+        results.append(build_installer(Path(results[-1]["file"])))
+        metadata = release_files(out,commit)
+        for name, data in metadata.items():
+            path = out/name
+            if path.is_symlink() or path.exists() and path.read_bytes()!=data:
+                raise FileExistsError("请更换输出目录，已有其他校验清单")
+        for name, data in metadata.items():
+            path = out/name
+            if not path.exists():
+                with path.open("xb") as stream:
+                    stream.write(data)
+        record = verify_release(out,commit)
+        if [a["sha256"] for a in record["assets"]] != [r["sha256"] for r in results]:
+            raise ValueError("候选包在构建期间发生变化")
     return results
 
 
@@ -124,5 +177,10 @@ if __name__=="__main__":
     p=ArgumentParser(description="构建音视频转写助手")
     p.add_argument("--out",type=Path,required=True,help="构建目录")
     p.add_argument("--runtime",type=Path,help=RUNTIME_URL)
+    p.add_argument("--commit",help="已核实的 40 位提交哈希，写入三包候选清单")
+    p.add_argument("--verify",action="store_true",help="只复核同版本三包的文件名、尺寸、摘要和候选清单")
     a=p.parse_args()
-    print(json.dumps(build(a.out,a.runtime),ensure_ascii=False,indent=2))
+    if a.verify and a.runtime or a.commit and not (a.runtime or a.verify):
+        p.error("三包构建请提供 --runtime，复核请只用 --verify")
+    result = verify_release(a.out,a.commit) if a.verify else build(a.out,a.runtime,a.commit)
+    print(json.dumps(result,ensure_ascii=False,indent=2))

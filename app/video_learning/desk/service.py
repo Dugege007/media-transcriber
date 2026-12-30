@@ -3,11 +3,11 @@ from pathlib import Path
 import re
 
 from .. import editions, jobs, media, sources, speakers, tracks
-from ..core import Problem, child, lock, read, require, stamp
+from ..core import Problem, child, digest, encoded, lock, read, require, stamp
 from .catalog import Catalog, series_of
 from .components import Components
 from .online import Online
-from . import reconcile, review, timing
+from . import assessment, reconcile, review, timing, updates
 from .tasks import Tasks
 
 
@@ -86,7 +86,14 @@ class Workspace:
                 "home": str(self.home), "cloud": cloud}
 
     def prepare(self, source, options, progress):
+        with lock(self.components.path):
+            return self._prepare(source,options,progress)
+
+    def _prepare(self, source, options, progress):
         validate(options)
+        self.components.ensure("ffmpeg")
+        if not isinstance(source,Path):
+            self.components.ensure("downloader")
         sid = series_of(self.catalog.load(), options.get("series",""))
         progress("正在核验原件")
         item = jobs.prepare(self.home, source, audio_index=options.get("audio_index",0))
@@ -97,10 +104,17 @@ class Workspace:
             return "已有文字版本，保留现有校订。可在详情选择分人或重新转写"
         if not item["languages"]:
             return "已保存无声视频"
-        return self.process(uid,options,progress)
+        return self._process(uid,options,progress)
 
     def process(self, uid, options, progress):
+        with lock(self.components.path):
+            return self._process(uid,options,progress)
+
+    def _process(self, uid, options, progress):
         validate(options)
+        self.components.ensure("ffmpeg")
+        if options.get("speakers") is not None:
+            self.components.ensure("speakers")
         folder = jobs.directory(self.home,uid)
         before = self.catalog.detail(uid)
         tid = before["track"]
@@ -129,6 +143,7 @@ class Workspace:
                 plan = tracks.conversation_plan(seg, info["duration"])
                 model_name = options.get("model") or self.components.model
                 model = choose_model(self.components, model_name)
+                self.components.ensure("whisper",model_name)
                 local = dict(id="local", provider="local", model=model_name,
                              name="本机 Whisper "+model_name)
                 with timing.measure(progress, local, info["duration"], 1) as advance:
@@ -163,7 +178,12 @@ class Workspace:
             title = source.name
         else:
             source = title = canonical_link(source)
-        return self.tasks.submit(title,lambda update:self.prepare(source,options,update),cleanup=cleanup)
+        request = options.get("requestId")
+        if request is not None:
+            require(isinstance(request,str) and 0 < len(request) <= 120, "请求编号格式不符")
+            request = digest(encoded([title,options]))
+        return self.tasks.submit(title,lambda update:self.prepare(source,options,update),cleanup=cleanup,
+                                 request=request,origin=options.get("origin"))
 
     def links(self, urls, options):
         require(isinstance(urls, list) and 1 <= len(urls) <= 100, "请每次输入 1 到 100 条链接")
@@ -194,7 +214,8 @@ class Workspace:
         self.preserve(uid)
 
         def invoke(update):
-            result = self.online.execute(folder,version,ticket,update,acknowledge)
+            with lock(self.components.path):
+                result = self.online.execute(folder,version,ticket,update,acknowledge)
             tid = result["track"]
             selected = self.catalog.attach(uid,tid)
             if version and selected["selected"] == tid:
@@ -209,9 +230,9 @@ class Workspace:
             return "转写完成，可在资料中回听"
         return self.tasks.submit("转写 · "+info["title"],invoke,uid)
 
-    def install(self, groups):
+    def install(self, groups, mode="auto", repair=False):
         def invoke(update):
-            self.components.install(groups,update)
+            self.components.install(groups,update,mode=mode,repair=repair)
             return "安装完成，已核对组件"
         return self.tasks.submit("安装所选组件",invoke)
 
@@ -233,6 +254,8 @@ class Workspace:
         def invoke(update):
             with lock(folder):
                 path, info = jobs.source_media(folder)
+            with lock(self.components.path):
+                self.components.ensure("ffmpeg")
                 media.preview(path,info,folder)
             return "兼容播放副本已准备"
         return self.tasks.submit("制作兼容副本",invoke,uid)
@@ -289,6 +312,12 @@ class Workspace:
                    "plan": lambda uid,version=None,choices=None,language="auto":
                        self.online.plan(jobs.directory(self.home,uid),version,choices,language),
                    "worksheet": self.review.worksheet, "receiveReview": self.review.receive,
+                   "assessment": lambda **kw: assessment.report(self.home, **kw),
+                   "assessmentExport": lambda **kw: assessment.export(self.home, **kw),
+                   "autoCorrect": self.review.auto,
+                   "verifyComponents": self.components.verify, "componentPlan": self.components.plan,
+                   "tutorial": self.components.tutorial,
+                   "updates": lambda **kw: updates.handle(self.components.state, **kw),
                    "applyReview": self.review.apply, "reviewPlan": self.review.plan,
                    "sendReview": self.review.send,
                    "selectModel": self.components.set_model,

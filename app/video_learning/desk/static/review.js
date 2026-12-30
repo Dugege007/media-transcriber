@@ -44,8 +44,9 @@ function auditView(){
   auditPage=Math.min(count-1,auditPage)
   return `<div class="auditSummary"><b>${a.complete?'已订正':'已核 '+checked.size+' / '+d.rows.length}</b>
     <progress aria-label="审校覆盖" value="${checked.size}" max="${d.rows.length}"></progress><small>${a.labels.length} 路</small></div>
-    ${a.complete?'':`<div class="actions">${a.proposal?btn('previewReview','预览全文建议','check','tiny primary'):btn('reviewAI','AI 全文审校','edit','tiny primary')}
-      ${btn('worksheet','导出审校单','save','tiny')}${btn('receive','导入建议','upload','tiny')}</div>`}
+    <div class="actions">${btn('assessment','模型评分与订正记录','history','tiny')}
+      ${a.complete?'':`${a.proposal?btn('previewReview','预览全文建议','check','tiny primary'):btn('reviewAI','AI 全文审校','edit','tiny primary')}
+      ${btn('worksheet','导出审校单','save','tiny')}${btn('receive','导入建议','upload','tiny')}`}</div>
     <div class="seg actions">${Object.entries(filters).map(([id,label])=>`<button class="${auditFilter===id?'sel':''}" aria-pressed="${auditFilter===id}" ${attr('auditFilter',id)}>${esc(label)}</button>`).join('')}</div>
     <div class="scroll stack tight auditRows">
       ${rows.slice(20*auditPage,20*auditPage+20).map(r=>{
@@ -62,6 +63,66 @@ function auditView(){
 handlers.auditFilter=f=>{auditFilter=f;auditPage=0;reader()}
 handlers.auditPage=i=>{auditPage=+i;reader()}
 const reviewBase=()=>({uid:detail.id,tid:detail.track})
+
+function scoreRate(value){return value==null?'—':value+'%'}
+function scoreRow(r){
+  const status=r.locked?'已核':r.risks.length?'待回听':r.current===r.proposed?'可确认':'可订正'
+  const changes=r.history.map(h=>`<p>${esc(h.before)} → ${esc(h.after)}<br><small>${esc(h.reason)} · ${esc(h.track)}</small></p>`).join('')
+  return `<details class="paper wrap"><summary>${r.line} · ${time(r.start)} · ${status} · ${esc(r.current)}</summary>
+    <p>初稿　${esc(r.original)}</p>
+    ${r.candidates.map((s,i)=>`<div class="candidate"><b>第 ${i+1} 路</b><span>${diffSpan(r.current,s)}</span></div>`).join('')}
+    ${changes}
+    ${r.advice?`<p>审校意见　${esc(r.advice.text)}<br><small>${esc(r.advice.reason)}</small></p>`:''}
+    ${r.locked?'':`<p>本机预判　${diffSpan(r.current,r.proposed)}<br><small>${esc(r.reason)}</small></p>`}
+    ${linkBtn('scoreListen','回到此段校对',r.line)}</details>`
+}
+handlers.scoreListen=id=>{shutdownModal();handlers.correct(id)}
+handlers.assessment=async()=>{
+  const base=baseFields(),versions=detail.versions.filter(v=>v.track!==base.tid)
+  async function show(reference=null){
+    const args={uid:base.uid,tid:base.tid,reference}
+    const data=await api('assessment',args)
+    if(ui.view!=='detail'||detail.id!==base.uid||detail.track!==base.tid)return
+    const s=data.summary, labels=detail.audit.labels
+    const canRun=s.eligible>0&&!detail.audit.proposal
+    const choose=versions.length?`<div class="actions">${field('参考稿 · 需要同时间轴',
+      `<select id="scoreRef">${option('','不使用参考稿',reference||'')}${versions.map(v=>option(v.track,v.engine+' · '+v.track,reference)).join('')}</select>`)}
+      ${btn('recalculate','重新比较','','tiny')}</div>`:''
+    const lanes=data.lanes.map(l=>`<article class="paper wrap">
+      <div class="between"><b>${l.lane} · ${esc(labels[l.lane-1])} · ${esc(l.model)}</b>
+        ${pill(l.score==null?'缺少对照':l.score+' 分',l.score==null?'neutral':'')}</div>
+      <p>非空 ${l.nonempty}/${s.total} 段 · 覆盖 ${scoreRate(l.coverage)} · 非空时长 ${scoreRate(l.durationCoverage)}</p>
+      <small>文字一致 ${scoreRate(l.agreement)}（${l.comparisons} 对） · 数字一致 ${scoreRate(l.numberAgreement)}（${l.numberComparisons} 对）</small>
+      ${reference?`<p>参考稿字符错误率 ${scoreRate(l.cer)} · ${l.errors} 处增删改</p>`:''}</article>`).join('')
+    const warning=detail.audit.proposal?'已有审校建议，请先预览处理。':canRun?
+      `本机可自动确认 ${s.eligible} 段，其中 ${s.proposedChanges} 段会改字。另存新版本，保留已确认行，存疑仍待回听。不会联网或按参考稿改写。`:
+      s.remaining?'其余段落请回听或交由 AI 审校。':'当前版本已全部确认。'
+    popup('模型评分与订正记录',`<div class="stack tight"><b>${s.independent} 个独立模型 · ${s.total} 段 · ${s.different} 段有分歧</b>
+      <small>${esc(data.method)}</small></div>${choose}${lanes}
+      <div class="between"><b>与初稿不同 ${s.changed} 段 · 待核 ${s.remaining} 段</b>
+        <div class="actions">${btn('scoreSave','导出 Markdown','save','tiny','md')}${btn('scoreSave','导出 JSON','save','tiny','json')}</div></div>
+      <small>报告包含各路原文和修改依据，请先核对隐私。下方逐段列出订正记录和本机预判。</small>
+      ${info(warning,canRun)}
+      <div class="stack tight">${data.rows.map(scoreRow).join('')}</div>`,
+      canRun?'本机自动订正并另存':null,async()=>{
+        const result=await api('autoCorrect',base)
+        ui.pane='audit'
+        auditPage=0
+        auditFilter=result.remaining?'todo':'all'
+        await updated(result.remaining?'已另存，仍有 '+result.remaining+' 段需回听':'已另存本机订正稿')
+      },true)
+    handlers.recalculate=()=>show($('#scoreRef').value||null)
+    handlers.scoreSave=async fmt=>{
+      const {content}=await api('assessmentExport',{...args,fmt})
+      const a=document.createElement('a')
+      a.href=URL.createObjectURL(new Blob([content],{type:fmt==='md'?'text/markdown;charset=UTF-8':'application/json'}))
+      a.download='模型评分与订正记录-'+base.tid+'.'+fmt
+      a.click()
+      setTimeout(()=>URL.revokeObjectURL(a.href),60000)
+    }
+  }
+  return show()
+}
 handlers.worksheet=()=>{
   const base=reviewBase()
   popup('交给 Codex 或其他 AI',`<p>下载完整的 JSON 审校单，交给你信任的 AI 平台，要求按文件中的说明逐段核对，返回 JSON 文件。然后回到这里「导入建议」。</p>

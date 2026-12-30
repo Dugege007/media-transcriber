@@ -6,7 +6,9 @@
 
 ## 快速开始
 
-使用 Windows x64 和 Python 3.14，在项目根目录运行以下命令。
+在 Windows x64 上，安装版可自选程序、组件与设置、资料库三个位置。便携版先解压，再双击 **打开音视频转写助手.cmd**。两个版本均自带 Python，首次运行可先试用回听示例。详见[安装与维护](docs/guide.md#使用-windows-安装版)。
+
+从源码运行时，使用 Python 3.14 在项目根目录执行以下命令。
 
 ```powershell
 python -B -X utf8 app/studio.py --isolated open
@@ -15,5 +17,11 @@ python -B -X utf8 app/studio.py --isolated open
 1. 在 **设置与连接 → 本机组件** 选择「轻量」，安装 FFmpeg、Whisper 和模型。
 2. 回到 **资料库**，导入一段录音或视频，选择本地转写。
 3. 打开逐字稿，点击文字回听，校对后导出。
+
+## 批量转写与 AI 接入
+
+- 网页可选整个文件夹。命令行和授权的 MCP 连接可混合处理文件、目录、受支持的单集链接和 BV 号。先预检再开始，按任务编号跟踪进度。
+- 多路转写后进入「全文审校 → 模型评分与订正记录」，比较各路结果，自动订正有充分证据的段落，导出记录并回听存疑处。
+- 在「设置与连接 → 连接 AI」创建限定范围的连接，按界面配置 Codex 或 WorkBuddy。也可单独使用[命令行和 Skill](docs/media-transcriber/SKILL.md)。普通用户无需安装 AI 客户端。
 
 [使用指南](docs/guide.md) · [开发与构建](docs/development.md) · [更新记录](CHANGELOG.md)

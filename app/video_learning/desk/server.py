@@ -13,16 +13,19 @@ import socket
 import tempfile
 import threading
 import time
+from contextlib import ExitStack
 from urllib.parse import unquote, urlsplit
 
 from .. import media
 from ..core import Problem, child, digest, encoded, lock, read, require, save
+from . import connections, storage_dir
 
 STATIC = Path(__file__).with_name("static")
 FILES = {"": "index.html", "ui.css": "ui.css", "app.js": "app.js", "logo.svg": "logo.svg",
          "icons.js": "icons.js", "library.js": "library.js", "setup.js": "setup.js",
          "ingest.js": "ingest.js", "reading.js": "reading.js", "profiles.js": "profiles.js",
-         "speech.js": "speech.js", "review.js": "review.js"}
+         "speech.js": "speech.js", "review.js": "review.js","connections.js":"connections.js",
+         "updates.js":"updates.js"}
 TYPES = {".mp3":"audio/mpeg",".wav":"audio/wav",".flac":"audio/flac",".m4b":"audio/mp4",
          ".aac":"audio/aac",".m4a":"audio/mp4",".ogg":"audio/ogg",".opus":"audio/ogg",
          ".mp4":"video/mp4",".m4v":"video/mp4",".webm":"video/webm",".md":"text/plain; charset=utf-8",
@@ -126,7 +129,8 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         try:
             if path == "/ping":
-                return self.respond({"instance": self.server.signature})
+                return self.respond({"instance": self.server.signature, "version": self.server.release,
+                                     "runtime": runtime_id(self.server.platform)})
             if path.startswith("/") and path[1:] in FILES:
                 return self.stream(child(STATIC,FILES[path[1:]]))
             m = re.fullmatch(r"/files/([a-f0-9]{48})/([a-f0-9]{24})/([a-z0-9-]+)",path)
@@ -201,6 +205,15 @@ class Handler(BaseHTTPRequestHandler):
                 if op == "boot":
                     result = {"media":self.server.media_key, "version":self.server.release,
                               "platform":self.server.platform}
+                elif op in ("connections","newConnection","getConnection","testConnection",
+                            "revokeConnection","installSkill","skillPackage"):
+                    app = self.server.app
+                    manager = connections.Connections(app.components.state,app.home,self.server.platform)
+                    actions = {"connections":manager.listing,"newConnection":manager.create,
+                               "getConnection":manager.config,"testConnection":manager.check,
+                               "revokeConnection":manager.revoke,"installSkill":manager.install_skill,
+                               "skillPackage":manager.package}
+                    result = actions[op](**request.get("data",{}))
                 elif op == "exit":
                     with self.server.lifecycle:
                         require(self.server.inflight == 1 and not self.server.app.tasks.busy(),
@@ -254,6 +267,11 @@ class LocalServer(ThreadingHTTPServer):
                     break
 
 
+def runtime_id(platform):
+    """Do not allow an isolated launch to reuse another install or an inherited runtime."""
+    return digest(encoded(platform))
+
+
 def active(entry):
     try:
         d = read(entry)
@@ -264,8 +282,9 @@ def active(entry):
         try:
             client.request("GET","/ping")
             r = client.getresponse()
-            if r.status == 200 and json.loads(r.read(512))["instance"] == digest(d["token"].encode()):
-                return d
+            ping = json.loads(r.read(512))
+            if r.status == 200 and ping["instance"] == digest(d["token"].encode()):
+                return {**d, "version":ping.get("version"), "runtime":ping.get("runtime")}
         finally:
             client.close()
     except (OSError, KeyError, TypeError, ValueError, http.client.HTTPException):
@@ -274,14 +293,26 @@ def active(entry):
 
 
 def serve(home, state, launch, factory, release, platform):
+    with ExitStack() as lifetime:
+        return _serve(home, state, launch, factory, release, platform, lifetime)
+
+
+def _serve(home, state, launch, factory, release, platform, lifetime):
     entry = child(state,"sessions",digest(encoded(str(home)))[:20]+".json")
-    with lock(entry.parent):
+    from . import library_gate
+    with library_gate(home), lock(entry.parent):
         current = active(entry)
         if current is None:
+            # The tasks file belongs to the library, not to the settings root.
+            # Never construct a second Tasks object and mark a live queue interrupted.
+            lifetime.enter_context(lock(child(storage_dir(home), "worker")))
             server = LocalServer(factory(),release,platform)
+            lifetime.callback(server.server_close)
             current = {"port": server.server_port, "token":server.token}
             save(entry,current)
         else:
+            require(current.get("version") == release, "另一版本的工作台仍在运行。请在旧版中退出后重开")
+            require(current.get("runtime") == runtime_id(platform), "程序位置或隔离设置不同，请先退出已运行的工作台")
             server = None
     if launch:
         url = f"http://127.0.0.1:{current['port']}/#{current['token']}"
@@ -291,5 +322,4 @@ def serve(home, state, launch, factory, release, platform):
             import webbrowser
             webbrowser.open(url)
     if server:
-        with server:
-            server.loop()
+        server.loop()

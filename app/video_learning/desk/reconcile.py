@@ -6,15 +6,20 @@ from .. import speakers, tracks
 from ..core import child, digest, encoded, immutable, read, require
 
 
-def _choose(values, models):
+def votes(values, models):
     # Key rotation or multiple quotas on the same model should not manufacture a majority.
     groups = {}
     for value, model in zip(values, models):
         groups.setdefault(model.casefold(), set()).add(value)
-    counts = Counter(next(iter(x)) for x in groups.values() if len(x) == 1 and "" not in x)
+    return {model: next(iter(group)) if len(group) == 1 else "" for model, group in groups.items()}
+
+
+def _choose(values, models):
+    groups = votes(values, models)
+    counts = Counter(v for v in groups.values() if v)
     if counts:
-        winner, votes = counts.most_common(1)[0]
-        if votes > len(groups)/2:
+        winner, count = counts.most_common(1)[0]
+        if count > len(groups)/2:
             return winner
     return next((x for x in values if x), "〔本段未识别出文字〕")
 

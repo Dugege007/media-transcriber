@@ -253,6 +253,19 @@ class Speech(DeskFixture):
         self.assertEqual(online.intervals(8,[dict(start=0,end=4,speaker_id="a"),
                                             dict(start=4,end=8,speaker_id="b")]),[[0,4],[4,8]])
 
+    def test_no_network_if_one_receipt_directory_cannot_be_created(self):
+        choices = [self.account("doubao"), self.account("bailian")]
+        plan = self.client.plan(self.dir, choices=choices)
+        conflict = self.dir/"remote-asr"/plan["lanes"][1]["job"]
+        conflict.parent.mkdir(exist_ok=True)
+        conflict.write_bytes(b"occupied")
+        with patch.object(online, "transcribe") as mock:
+            self.app.send(self.uid,plan["ticket"])
+            self.app.tasks.queue.join()
+            self.assertEqual(self.app.tasks.list()[0]["state"],"failed")
+            self.assertEqual(mock.call_count,0)
+        self.assertEqual(conflict.read_bytes(),b"occupied")
+
     def test_paid_text_batches_and_unknown_receipt(self):
         a = self.combined()
         key = self.account("review",endpoint="https://example.net/v1/chat/completions",model="test")

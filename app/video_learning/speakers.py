@@ -105,7 +105,16 @@ def model_path(engine):
 
 def available():
     root, community = model_path("sherpa"), model_path("pyannote")
-    return {"sherpa": all((root/name).is_file() for name in ("segmentation.onnx", "embedding.onnx")),
+    try:
+        required = ["segmentation.onnx", "embedding.onnx"]
+        extras = os.getenv("MEDIA_TRANSCRIBER_COMPONENTS")
+        if extras and root == Path(extras)/"speakers":
+            required.extend(("numpy/__init__.py", "sherpa_onnx/__init__.py"))
+        ready = all((root/name).is_file() and not (root/name).is_symlink() and (root/name).stat().st_size > 0
+                    for name in required)
+    except OSError:
+        ready = False
+    return {"sherpa": ready,
             "directory": str(root),
             "pyannote_configured": bool(community and (community/"config.yaml").is_file())}
 

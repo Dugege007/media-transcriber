@@ -14,6 +14,20 @@ python -B -X utf8 app/studio.py --isolated list
 python -B -X utf8 app/studio.py --isolated import "节目.m4a" --lang zh --speakers auto
 ```
 
+## 按模块调用
+
+全局选项放在子命令之前。先运行 `python -B -X utf8 app/studio.py --isolated modules` 查询本版本命令、操作和授权选项。独立入口和示例见[使用指南](guide.md#批量处理文件夹和视频链接)与[技能说明](media-transcriber/SKILL.md)。
+
+| 目的 | CLI | MCP 工具后缀 |
+|---|---|---|
+| 检查环境、组件安装和修复 | `doctor`、`rpc componentPlan`、`rpc verifyComponents`、`rpc install --confirm` | 扩展连接可用 `status`，安装由用户控制 |
+| 批量导入与本机转写 | `batch --preview`、`batch`、`rpc tasks`、`rpc cancel` | `scan`、`batch`、`task`、`cancel` |
+| 查阅与笔记 | `list`、`call detail`、`call note` | `find`、`lines`、`notes`、`add_note` |
+| 比较、自动订正与导出 | `scores`、`rpc autoCorrect --confirm`、`changes`、`export` | `scores`、`correct`、`changes`、`export` |
+| 多路在线转写或文本审校 | `rpc plan`、`rpc send --confirm`、`rpc reviewPlan`、`rpc sendReview --confirm` | 不代用户发送付费请求 |
+
+`call` 与 `rpc` 接受标准输入中的 UTF-8 JSON 对象。批量任务与长操作共用本机工作台，`open` 可进入并退出服务。MCP 工具前缀为 `media_transcriber_`。受管连接可跨进程复查仍在历史中的自有任务，手工配置的导入连接只在当前会话内识别自己提交的任务。
+
 ## 测试与自检
 
 ```powershell
@@ -25,7 +39,48 @@ python -B -X utf8 tools/smoke.py
 
 ## 构建
 
-制作源码包可直接运行 `python tools/build.py --out dist`。要构建运行包，构建环境另需 Pillow 绘制图标和 [官方 Python 3.14.11 嵌入式包](https://www.python.org/ftp/python/3.14.11/python-3.14.11-embed-amd64.zip)。执行 `python tools/build.py --out dist --runtime python-3.14.11-embed-amd64.zip`。构建校验运行时摘要，按清单选文件，压缩包内带 `SHA256.json`。源码与运行包均不含个人配置、资料库或语音模型。
+仅制作源码包可在仓库根目录运行 `python -B -X utf8 tools/build.py --out dist`。构建 Windows 三包还需以下条件。
+
+- Windows x64、Python 3.14、用于绘制图标的 Pillow，以及未经改动的[官方 Python 3.14.11 嵌入式包](https://www.python.org/ftp/python/3.14.11/python-3.14.11-embed-amd64.zip)。脚本会核对嵌入式包的 SHA-256。
+- Visual Studio 或 Build Tools 的 Roslyn C# 编译器，以及 .NET Framework 的 Windows Forms、System.Web.Extensions 和压缩库等引用程序集。脚本在 Visual Studio 的 `MSBuild\Current\Bin\Roslyn` 下查找 `csc.exe`。自定义安装位置可将 `MEDIA_TRANSCRIBER_CSC` 设为该编译器的完整路径。终端用户无需安装编译器。
+
+以下 PowerShell 示例假定嵌入式包位于当前目录，`dist` 为本次构建的独立输出目录。已有同名但内容不同的文件时脚本会停止，请换用新目录。
+
+```powershell
+$packages = python -B -X utf8 tools/build.py --out dist --runtime python-3.14.11-embed-amd64.zip | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or $packages.Count -ne 3) { throw "三包构建未完成" }
+$packages | Format-Table file, bytes, sha256
+```
+
+| 同一版本的产物 | 内容 |
+|---|---|
+| `media-transcriber-<版本>-源码.zip` | 应用、帮助、测试与构建脚本，含 `tools/installer.py` 和 `tools/installer.cs` |
+| `media-transcriber-<版本>-Windows-x64.zip` | 应用、帮助、私有 Python、启动脚本、图标和维护器 |
+| `media-transcriber-<版本>-Windows-x64-Setup.exe` | 用户级安装向导，嵌入本次生成的完整 Windows 便携 ZIP |
+
+两份 ZIP 按文件清单构建，内含 `SHA256.json`。三包均不打入个人配置、资料库、语音模型或其他按需下载的工具。应用版本来自 `app/video_learning/desk/version.json`。构建命令不创建标签或发布 Release。
+
+同一目录下还会生成 `SHA256SUMS.txt` 和 `release.json`。在已核实的干净提交上构建时追加 `--commit (git rev-parse HEAD)`，省略时清单的提交字段为空。可用 `python -B -X utf8 tools/build.py --out dist --verify` 复核三个文件和清单的一致性，也可指定预期 `--commit`。此清单记录本地未签名候选，不能用来证明来源。
+
+发布前在独立环境验收安装、维护和升级，按发布方流程完成签名并重新核对最终摘要。获准发布后，将已核验的三包作为同一个 `v<版本>` 正式 Release 的附件，保留上述文件名，另附最终校验表和发布说明。不要用自动生成的仓库归档代替项目源码包。缺包时客户端不会将该版本提示为可升级。
+
+### 检查安装包与便携包
+
+接续上述命令，使用新目录解压并验证。两个 EXE 的 `--verify` 都会执行文件校验，成功退出码为 `0`，不会启动安装或卸载。Setup 自检另核对嵌入的 ZIP 摘要。
+
+```powershell
+$setup = $packages | Where-Object { $_.file.EndsWith("-Setup.exe") }
+$portable = $packages | Where-Object { $_.file.EndsWith("-Windows-x64.zip") }
+$checkDir = Join-Path "dist" ("check-" + [guid]::NewGuid().ToString("N"))
+Expand-Archive -LiteralPath $portable.file -DestinationPath $checkDir
+$root = Join-Path $checkDir ([IO.Path]::GetFileNameWithoutExtension($portable.file))
+foreach ($exe in @($setup.file, (Join-Path $root "维护音视频转写助手.exe"))) {
+    $check = Start-Process -FilePath (Resolve-Path -LiteralPath $exe).Path -ArgumentList "--verify" -WindowStyle Hidden -PassThru -Wait
+    if ($check.ExitCode -ne 0) { throw "文件校验失败 $exe" }
+}
+```
+
+校验通过仅说明文件与包内清单一致。发布者身份、签名、真实安装与卸载仍需分别核验。安装验收应在隔离的 Windows 普通账户下完成，使用含中文和空格的自选目录、测试库和测试配置。核对安装登记、快捷方式、升级修复和重装。维护器应默认选中前六类，资料库仍未选中。测试资料清理时仅使用可丢弃样本，并覆盖取消确认、目录被替换、文件占用和回收站不可用。
 
 ## 代码结构
 

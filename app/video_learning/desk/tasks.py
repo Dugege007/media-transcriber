@@ -1,5 +1,6 @@
 """One local worker. Persist public progress only, never keys, source paths or tickets."""
 import queue
+import re
 import threading
 import time
 
@@ -46,10 +47,22 @@ class Tasks:
         self.history = [r for i,r in enumerate(self.history) if i < 100 or r["state"] in LIVE]
         save(self.file, self.history)
 
-    def submit(self, title, func, uid="", cleanup=None):
+    def submit(self, title, func, uid="", cleanup=None, request=None, origin=None):
         with self.mutex:
+            if request is not None:
+                require(isinstance(request, str) and re.fullmatch("[a-f0-9]{64}",request), "请求编号格式不符")
+                existing = next((r for r in self.history if r.get("request")==request), None)
+                if existing:
+                    if cleanup:
+                        cleanup()
+                    return {"task":existing["id"],"reused":True}
             task = {"id": key(), "title": title, "state": "queued", "message": "排队中",
                     "episode": uid, "created": now()}
+            if request is not None:
+                task["request"] = request
+            if origin is not None:
+                require(isinstance(origin,str) and re.fullmatch("[a-f0-9]{64}",origin), "来源标识格式不符")
+                task["origin"] = origin
             self.history.insert(0, task)
             self.save()
             self.queue.put((task, func, cleanup))

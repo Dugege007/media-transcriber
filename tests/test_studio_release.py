@@ -61,6 +61,26 @@ class Release(Sandbox):
             bundle.source_file(example,self.root)
 
 
+    def test_candidate_requires_all_three_exact_assets_and_consistent_metadata(self):
+        folder = self.root/"发布 测试"
+        folder.mkdir()
+        with self.assertRaises(ValueError):
+            bundle.release_files(folder,None)
+        for kind, suffix in bundle.ASSETS.items():
+            (folder/(bundle.PREFIX+suffix)).write_bytes(kind.encode())
+        for name, data in bundle.release_files(folder,"a"*40).items():
+            (folder/name).write_bytes(data)
+        report = bundle.verify_release(folder)
+        self.assertEqual(report["commit"],"a"*40)
+        self.assertFalse(report["signed"])
+        self.assertEqual(len(report["assets"]),3)
+        self.assertEqual(len((folder/"SHA256SUMS.txt").read_text(encoding="utf-8").splitlines()),3)
+        with self.assertRaises(ValueError):
+            bundle.verify_release(folder,"b"*40)
+        (folder/report["assets"][1]["name"]).write_bytes(b"other")
+        with self.assertRaises(ValueError):
+            bundle.verify_release(folder)
+
     def test_source_layout_and_product_name(self):
         path = Path(bundle.build(self.root)[0]["file"])
         self.assertEqual(path.name, f"media-transcriber-{bundle.VERSION}-源码.zip")
