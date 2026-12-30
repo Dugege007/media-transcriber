@@ -148,6 +148,7 @@ const recordReview=(()=>{
       '仍有接缝无法核对。可返回补录、排除有误的片段，或回听后手动定点。'
     popup('比对与接缝',`<div id="recDialog" class="stack">
       ${info(message,plan.ready)}
+      ${plan.ready?'':`<small>${smartRecording.volumeTip}</small>`}
       ${plan.seams.map(fields).join('')}
       ${plan.ready?`<div class="stack tight">
         ${field('生成范围',`<select id="smScope">${whole?option('whole','已核对整期'):''}${option('excerpt','仅保留所选片段')}</select>`)}

@@ -17,6 +17,16 @@ def fixture(seed, seconds):
 
 
 class Match(Sandbox):
+    def test_low_level_replay_keeps_both_sides_for_manual_review(self):
+        from array import array
+        quiet = array("h", (n//256 for n in memoryview(fixture("low-gain", 8)).cast("h")))
+        # A small quantization difference prevents a byte-identical anchor.
+        a = quiet[:12*RATE].tobytes()
+        b = array("h", (n+1 for n in quiet[4*RATE:])).tobytes()
+        result = wave_match.match(a,b)
+        self.assertFalse(result["automatic"])
+        self.assertIn("太轻",result["reason"])
+
     def test_quieter_channel_cannot_be_masked_by_the_louder_one(self):
         from array import array
         source = array("h", fixture("two channels", 11))

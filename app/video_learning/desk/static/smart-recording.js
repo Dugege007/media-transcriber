@@ -2,6 +2,7 @@
 // Explicit, per-recording opt-in. The service owns time, checkpoints and file identities.
 const smartRecording=(()=>{
   let view=null, margin=15000, probe=null
+  const volumeTip='尽量保持每次录音的音量一致。先试录并回听，确保人声清楚，声音太轻可能无法自动匹配。'
   const requestId=()=>Array.from(crypto.getRandomValues(new Uint8Array(12)),n=>n.toString(16).padStart(2,'0')).join('')
   const clock=ms=>ms==null?'—':digits(ms/3600000)+':'+digits(ms/60000%60)+':'+digits(ms/1000%60)
   const format=ms=>ms==null?'':clock(ms)+(ms%1000?'.'+String(ms%1000).padStart(3,'0'):'')
@@ -33,6 +34,7 @@ const smartRecording=(()=>{
       ${replay?`<div class="notice">请定位到 <b>${format(replay.position)}</b>，先开始采集，看到“可以播放”后再重播。
         ${replay.until!=null?'建议录至 '+format(replay.until)+'。':''}重复部分稍后比对。</div>`:''}
       ${anchorFields(replay?.position,replay?.duration,replay?.rate??1)}
+      <small>${volumeTip}</small>
       <small>未知时间可留空。按实际录入的音频推算位置，暂停或拖动后请重新校准。每 5 秒保存一次，录后先核对范围。</small>
       ${replay?'<label class="recToggle"><input type="checkbox" id="smSame" required>已确认播放应用和原录音为同一期节目</label>':''}
     </fieldset>`
@@ -237,6 +239,6 @@ const smartRecording=(()=>{
   }
   handlers.smListen=(id,b)=>listen(id,b,false)
   handlers.smTail=(id,b)=>listen(id,b,true)
-  return {requestId,chooser,setupFields,prepare,values,live,update,detail,clock,format,anchorFields,
+  return {requestId,chooser,setupFields,prepare,values,live,update,detail,clock,format,anchorFields,volumeTip,
     readAnchor,audio,current:()=>view,show:d=>{view=d;draw()}}
 })()

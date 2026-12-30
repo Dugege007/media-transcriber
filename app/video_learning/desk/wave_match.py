@@ -152,6 +152,9 @@ def match(left, right):
     offsets, repeated = _exact(left, right)
     if not offsets and not repeated:
         offsets, repeated = _candidates(a, b)
+    if not offsets and not repeated and any(
+            not any(abs(v) >= 4*ENERGY for v in channel) for channel in (a, b)):
+        return refuse("可比对的声音太轻或没有声音，请回听后补录或手动定点")
     if repeated:
         return refuse("存在重复片头、循环或相邻峰值，无法唯一定位")
     evidence = []
