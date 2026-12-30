@@ -102,26 +102,34 @@ def _evidence(a, b, frames):
     blocks, levels = [], []
     for begin in range(0, frames, RATE//5):
         end = min(frames, begin + RATE//5)
-        # Odd stride alternates channels. Also cover the last partial block.
-        x, y = list(left[begin*2:end*2:37]), list(right[begin*2:end*2:37])
-        if not x:
-            continue
-        peak = max(map(abs, x))
-        levels.append(peak)
-        if max(peak, max(map(abs, y))) < ENERGY * 2:
-            continue
-        if len(x) < 12:
-            if x != y:
-                return 0., len(blocks), "尾部声音不一致"
-            continue
-        value = _correlation(x, y)
-        # A quiet consonant may have a strong transient but too little variance
-        # to normalize. An identical block adds no evidence and is not a mismatch.
-        if not value and x == y:
-            continue
-        if value < PEAK:
-            return value, len(blocks), "局部波形不一致，可能有漂移或内容替换"
-        blocks.append(value)
+        # Check both channels independently and every sample of this block.
+        # A shared loud track must not conceal a replacement on the other side.
+        evidence = []
+        level = 0
+        for channel in (0, 1):
+            x = list(left[begin*2+channel:end*2:2])
+            y = list(right[begin*2+channel:end*2:2])
+            if not x:
+                continue
+            peak = max(map(abs, x))
+            level = max(level, peak)
+            if max(peak, max(map(abs, y))) < ENERGY * 2:
+                continue
+            if len(x) < 12:
+                if x != y:
+                    return 0., len(blocks), "尾部声音不一致"
+                continue
+            value = _correlation(x, y)
+            # Quiet equal samples are not positive evidence. Allow a few
+            # quantization steps on low-variance blocks from actual playback.
+            if not value and (x == y or all(abs(a-b) <= 4 for a,b in zip(x,y))):
+                continue
+            if value < PEAK:
+                return value, len(blocks), "声道局部波形不一致，可能有漂移或内容替换"
+            evidence.append(value)
+        levels.append(level)
+        if evidence:
+            blocks.append(min(evidence))
     if len(blocks) < 10 or max(levels) < 4*ENERGY:
         return 0., len(blocks), "有效声音不足，不能用静音定位"
     if max(levels) - min(levels) < max(levels) * .015:

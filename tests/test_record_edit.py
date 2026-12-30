@@ -17,6 +17,18 @@ def fixture(seed, seconds):
 
 
 class Match(Sandbox):
+    def test_quieter_channel_cannot_be_masked_by_the_louder_one(self):
+        from array import array
+        source = array("h", fixture("two channels", 11))
+        source[1::2] = array("h", (sample//50 for sample in source[1::2]))
+        first = source[:16*RATE].tobytes()
+        right = source[4*RATE:]
+        self.assertTrue(wave_match.match(first, right.tobytes())["automatic"])
+        # One of the two language tracks changed for a second. The combined
+        # correlation of both channels is still > .999.
+        right[6*RATE+1:8*RATE:2] = array("h", (-s for s in right[6*RATE+1:8*RATE:2]))
+        self.assertFalse(wave_match.match(first, right.tobytes())["automatic"])
+
     def test_quiet_transient_is_not_a_mismatch_or_an_anchor(self):
         quiet = bytearray(S//5)
         quiet[:2] = (108).to_bytes(2, "little")
