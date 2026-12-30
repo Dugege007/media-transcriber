@@ -131,6 +131,24 @@ class Document(Sandbox):
             with self.assertRaisesRegex(core.Problem, "空间"):
                 self.writer.write(PCM)
 
+    def test_copy_legacy_uses_only_offered_wav_and_never_changes_original(self):
+        legacy = self.library/"录音"/"20261230-130000 已保存-abcdef.wav"
+        legacy.write_bytes(store.header(RATE)+PCM)
+        (legacy.parent/"other.wav").write_bytes(legacy.read_bytes())
+        digest = core.fingerprint(legacy)
+        offered = list(self.store.originals())
+        self.assertEqual(len(offered), 1)
+        token = offered[0][0]
+        with self.assertRaises(core.Problem):
+            self.store.import_original(str(legacy), store.key(), 0, 1, 1000)
+        result = self.store.import_original(token, store.key(), None, 1, 1000)
+        self.assertEqual(result["title"], "已保存")
+        self.assertTrue(result["plan"]["unplaced"])
+        self.assertEqual(core.fingerprint(legacy), digest)
+        legacy.write_bytes(b"unrelated")
+        with self.assertRaises(core.Problem):
+            self.store.import_original(token, store.key(), 0, 1, 1000)
+
 
 class Smart(Sandbox):
     def setUp(self):

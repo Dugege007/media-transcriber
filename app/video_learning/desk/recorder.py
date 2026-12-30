@@ -10,7 +10,7 @@ import time
 import wave
 
 from ..core import Problem, child, require
-from . import player, programme, record_store, recording_notes, smart_recorder, wasapi
+from . import player, programme, record_delivery, record_edit, record_store, smart_recorder, wasapi
 from .catalog import series_of
 from .service import validate
 
@@ -49,25 +49,7 @@ def _options(app, values):
 
 
 def _enqueue(app, path, opts, notes):
-    def run(update):
-        episode = None
-
-        def progress(message, uid=None):
-            nonlocal episode
-            if uid:
-                episode = uid
-            update(message, uid)
-
-        progress.meter = update.meter
-        result = app.prepare(path, opts, progress)
-        if notes:
-            require(episode, "无法确认录音对应的资料，已保留 WAV")
-            tid = app.catalog.detail(episode)["track"]
-            require(tid, "未能选定逐字稿，已保留录音，请打开资料检查")
-            result += " · " + recording_notes.generate(app, episode, tid, progress)
-        return result
-
-    return app.tasks.submit(path.name, run)["task"]
+    return app.tasks.submit(path.name, record_delivery.worker(app, path, opts, notes))["task"]
 
 
 class Recorder:
@@ -78,6 +60,8 @@ class Recorder:
         self.offered = {}
         self.pending_player = None
         self.smart = None
+        self.editing = {}
+        self.delivery_lock = threading.Lock()
 
     @property
     def store(self):
@@ -86,10 +70,55 @@ class Recorder:
     def history(self):
         return self.store.history()
 
+    def originals(self):
+        with self.lock:
+            require(not self.busy(), "请先等待录音结束")
+            return [dict(id=token, label=path.stem) for token, path, _ in self.store.originals()]
+
+    def import_original(self, original, request, position=None, rate=None, duration=None):
+        with self.lock:
+            require(not self.busy() and not self.editing, "请先等待录音结束")
+            store = self.store
+        with store.writer():
+            return store.import_original(original, request, position, rate, duration)
+
     def detail(self, record, margin=15000):
         with self.store.writer():
             doc = self.store.recover(record)
-            return record_store.describe(doc, margin)
+            result = record_store.describe(doc, margin)
+            result["receipts"] = record_delivery.receipts(self.app, self.store, record)
+            return result
+
+    def deliver(self, record, revision, version, options, confirmed, retry=None):
+        # Two tabs may confirm the same version while the first is hashing.
+        # Serialize before the nonblocking library lock so both receive one ID.
+        with self.delivery_lock:
+            opts = _options(self.app, options)
+            return record_delivery.submit(self.app, self.store, record, revision, version,
+                                          options["mode"], opts, confirmed, retry)
+
+    def review(self, record, revision, request, op, **data):
+        record_store.checked(request)
+        with self.lock:
+            require(not self.busy() and not self.editing, "录音正在使用，请等当前操作结束")
+            stop = threading.Event()
+            self.editing[request] = (record, stop)
+        try:
+            result = record_edit.review(self.store, record, revision, request, op, stop, **data)
+            if "receipts" in result:
+                result["receipts"] = record_delivery.receipts(self.app, self.store, record)
+            return result
+        finally:
+            with self.lock:
+                self.editing.pop(request, None)
+
+    def cancel_review(self, record, request):
+        with self.lock:
+            task = self.editing.get(request)
+            if task and task[0] == record:
+                task[1].set()
+                return {"stopping": True}
+            return {"stopping": False}
 
     def control(self, id, op, generation, request, **options):
         with self.lock:
@@ -167,7 +196,7 @@ class Recorder:
         require(isinstance(title, str) and len(title) <= 50 and
                 not re.search(r'[\\/:*?"<>|\x00-\x1f\ud800-\udfff]', title), "请使用不含文件保留字符的标题，最多 50 字")
         with self.lock:
-            require(not self.busy(), "已有录音正在进行")
+            require(not self.busy() and not self.editing, "已有录音正在进行或正在核对版本")
             require(isinstance(target, str) and target in self.offered, "请刷新并选择播放应用")
             opts = _options(self.app, options)
             folder = child(self.app.home, "录音")

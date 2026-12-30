@@ -25,6 +25,7 @@ STATIC = Path(__file__).with_name("static")
 FILES = {"": "index.html", "ui.css": "ui.css", "app.js": "app.js", "logo.svg": "logo.svg",
          "recorder.js": "recorder.js", "recorder.css": "recorder.css",
          "smart-recording.js": "smart-recording.js",
+         "record-review.js": "record-review.js",
          "icons.js": "icons.js", "library.js": "library.js", "setup.js": "setup.js",
          "ingest.js": "ingest.js", "reading.js": "reading.js", "profiles.js": "profiles.js",
          "speech.js": "speech.js", "review.js": "review.js","connections.js":"connections.js",
@@ -212,12 +213,16 @@ class Handler(BaseHTTPRequestHandler):
                 request = json.loads(self.rfile.read(length))
                 op = request["action"]
                 if op in ("recordSources", "recordStart", "recordStatus", "recordStop", "recordProbe",
-                          "recordHistory", "recordDetail", "recordControl"):
+                          "recordHistory", "recordDetail", "recordControl", "recordReview", "cancelRecordingReview",
+                          "recordDeliver", "recordOriginals", "recordCopy"):
                     recorder = self.server.recorder
                     actions = {"recordSources": recorder.sources, "recordStart": recorder.start,
                                "recordStatus": recorder.status, "recordStop": recorder.stop,
                                "recordProbe": recorder.probe, "recordControl": recorder.control,
-                               "recordHistory": recorder.history, "recordDetail": recorder.detail}
+                               "recordHistory": recorder.history, "recordDetail": recorder.detail,
+                               "recordReview": recorder.review, "cancelRecordingReview": recorder.cancel_review,
+                               "recordDeliver": recorder.deliver, "recordOriginals": recorder.originals,
+                               "recordCopy": recorder.import_original}
                     result = actions[op](**request.get("data", {}))
                 elif op == "boot":
                     result = {"media":self.server.media_key, "version":self.server.release,

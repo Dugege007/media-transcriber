@@ -89,7 +89,20 @@ const smartRecording=(()=>{
         ${r.state==='readonly'?pill('只读','neutral'):btn('smOpen','打开','','tiny',r.id)}</div>
         <small>${esc(r.updated.replace('T',' ').slice(0,19))} · ${clock(r.seconds*1000||0)} · ${esc(r.reason)}</small></article>`).join('')||
         '<p>还没有智能录音。录制时打开「智能录音」，即可在这里找回断点和原始片段。</p>'}
-      <small>历史记录来自当前资料库。普通录音仍在「录音」目录中。</small></div>`,'',null,false,btn('recAgain','新录音','','primary'))
+      <div class="between"><small>普通录音仍在资料库的「录音」目录中。</small>${linkBtn('smOriginals','从普通录音复制')}</div></div>`,'',null,false,btn('recAgain','新录音','','primary'))
+  }
+  handlers.smOriginals=async()=>{
+    const files=await api('recordOriginals')
+    if(!files.length)throw Error('当前资料库没有可复制的普通录音。')
+    const request=requestId()
+    popup('从普通录音复制',`<div id="recDialog" class="stack">
+      ${field('选择录音',`<select id="smOriginal" required>${option('','请选择文件')}${files.map(f=>option(f.id,f.label)).join('')}</select>`)}
+      ${anchorFields()}
+      <small>复制为独立片段，原文件保持不变。位置未知时请留空，之后可回听校准。</small></div>`,'复制并核对',async()=>{
+      view=await api('recordCopy',{original:$('#smOriginal').value,request,...readAnchor()})
+      draw()
+      return false
+    },false,btn('smHistory','返回'))
   }
   function audio(record,id,label) {
     return `<audio controls preload="none" aria-label="${esc(label)}" src="${fileUrl(record,'piece-'+id)}"></audio>`
@@ -102,7 +115,10 @@ const smartRecording=(()=>{
       <small>${esc(r.reason)} ${r.rate?r.rate+'×':''} · ${r.parts.length} 个原始文件</small>
       <div class="smPieces">${r.parts.map((p,j)=>btn('smListen','第 '+(j+1)+' 段 · '+(p.frames/48000).toFixed(1)+' 秒','','tiny',p.id)).join('')}</div>
       <div class="smListen"></div>
-      <div class="row">${btn('smTail','回听末尾 5 秒','','tiny',r.parts.at(-1).id)}</div>
+      <div class="row">${btn('smTail','回听末尾 5 秒','','tiny',r.parts.at(-1).id)}
+        ${btn('smPlace','校准位置','','tiny',r.id)}
+        ${btn('smExclude',r.excluded?'重新纳入':'排除片段','','tiny',r.id)}
+        ${r.excluded?'':btn('smSingle','仅处理此段','','tiny',r.id)}</div>
     </details>`
   }
   function planView(d) {
@@ -123,9 +139,12 @@ const smartRecording=(()=>{
         <small>${esc(d.reason)} · 共保存 ${clock(d.seconds*1000)} · ${d.count} 个片段</small></div>
       <div class="smSummary"><div>最后定位点<b>${format(d.plan.last)||'待核对'}</b></div>
         <div>节目覆盖（估算）<b>${clock(d.plan.coveredMs)} / ${clock(d.duration)}</b></div></div>
+      ${recordReview.versions(d)}
       ${planView(d)}
+      ${d.runs.some(r=>!r.excluded)?btn('smPreview','比对并核对录音','sound','primary'):''}
       <section class="stack tight"><b>原始录音</b>${d.runs.map(runView).join('')||'<small>没有已落盘的音频，请重新录制。</small>'}</section>
     </div>`,'',null,true,btn('smHistory','录音历史')+btn('recAgain','新录音'))
+    recordReview.bind()
     $('#smMargin').onchange=async e=>{
       const value=e.target.valueAsNumber
       if(!Number.isInteger(value)||value<1||value>120){fail(Error('交叠请填写 1 至 120 秒。'));return}
@@ -155,5 +174,6 @@ const smartRecording=(()=>{
   }
   handlers.smListen=(id,b)=>listen(id,b,false)
   handlers.smTail=(id,b)=>listen(id,b,true)
-  return {requestId,chooser,setupFields,prepare,values,live,update,detail}
+  return {requestId,chooser,setupFields,prepare,values,live,update,detail,clock,format,anchorFields,
+    readAnchor,audio,current:()=>view,show:d=>{view=d;draw()}}
 })()

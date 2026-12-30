@@ -26,10 +26,10 @@ TESTS = ("support.py", "test_assessment.py", "test_batch.py", "test_components.p
          "test_maintenance.py", "test_updates.py", "test_media.py", "test_studio_desk.py", "test_studio_profiles.py",
          "test_studio_release.py", "test_studio_speech.py", "test_video_learning_windows.py")
 DESK += ["recorder", "recording_notes", "wasapi", "programme", "player"]
-DESK += ["record_store", "smart_recorder"]
-STATIC += ["recorder.js", "recorder.css", "smart-recording.js"]
+DESK += ["record_store", "smart_recorder", "wave_match", "record_edit", "record_delivery"]
+STATIC += ["recorder.js", "recorder.css", "smart-recording.js", "record-review.js"]
 TESTS += ("test_recorder.py", "test_recording_notes.py", "test_wasapi.py", "test_programme.py")
-TESTS += ("test_smart_recorder.py",)
+TESTS += ("test_smart_recorder.py", "test_record_edit.py", "test_record_delivery.py")
 VERSION = json.loads((APP / "video_learning/desk/version.json").read_text(encoding="utf-8"))["version"]
 PREFIX = "media-transcriber-" + VERSION
 

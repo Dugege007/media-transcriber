@@ -9,7 +9,7 @@ from unittest.mock import patch
 import wave
 
 from support import Sandbox, core
-from video_learning.desk import recorder, server, service, wasapi
+from video_learning.desk import recorder, recording_notes, server, service, wasapi
 
 
 TARGET = {"id": "123:456", "label": "播放器"}
@@ -223,7 +223,7 @@ class Recording(Sandbox):
         with patch.object(self.app.components, "inspect", return_value=settings), \
                 patch.object(self.app, "prepare", side_effect=prepare), \
                 patch.object(self.app.catalog, "detail", return_value={"track": "track"}), \
-                patch.object(recorder.recording_notes, "generate", return_value="摘要已保存") as notes:
+                patch.object(recording_notes, "generate", return_value="摘要已保存") as notes:
             self.start(options={"mode": "notes", "lang": "zh"})
             self.assertTrue(self.ready.wait(2))
             result = self.finish()

@@ -10,6 +10,7 @@ import secrets
 import shutil
 import struct
 import time
+import wave
 
 from ..core import Problem, child, digest, encoded, lock, require, save
 from . import programme, storage_dir
@@ -58,11 +59,14 @@ def identify(file):
 
 
 def audio_path(folder, entry):
-    return child(folder, checked(entry["id"]) + ".wav")
+    prefix = entry.get("label", "")
+    return child(folder, (prefix+"-" if prefix else "") + checked(entry["id"]) + ".wav")
 
 
-def reserve(folder):
+def reserve(folder, label=""):
     entry = dict(id=key(), frames=0, sealed=False)
+    if label:
+        entry["label"] = label
     stream = audio_path(folder, entry).open("xb")
     try:
         entry["file"] = identify(stream)
@@ -152,6 +156,52 @@ class Store:
 
     def writer(self):
         return lock(child(storage_dir(self.home), "recording"))
+
+    def originals(self):
+        base = child(self.home, "录音")
+        if not base.is_dir() or base.is_junction():
+            return
+        for path in base.glob("*.wav"):
+            if not re.fullmatch(r"[0-9]{8}-[0-9]{6} .+-[0-9a-f]{6}\.wav", path.name):
+                continue
+            if path.is_symlink() or not path.is_file():
+                continue
+            meta = path.stat()
+            if meta.st_nlink == 1:
+                token = digest(encoded([path.name, meta.st_dev, meta.st_ino, meta.st_size, meta.st_mtime_ns]))
+                yield token, path, meta
+
+    def import_original(self, original, request, position, rate, duration):
+        programme.anchor(position, rate, duration)
+        source = next(((p, s) for token, p, s in self.originals() if token == original), None)
+        require(source, "原录音已变更，请重新选择")
+        path, stat = source
+        with path.open("rb") as file:
+            require(identify(file) == [stat.st_dev, stat.st_ino], MODIFIED)
+            with wave.open(file, "rb") as wav:
+                frames = wav.getnframes()
+                require(wav.getparams()[:3] == (CHANNELS, 2, RATE) and 0 < frames <= RATE*18000,
+                        "只支持原版的 48 kHz 双声道 16 位 WAV")
+                space(self.home, frames * FRAME + 1024 * 1024)
+                doc = self.new(path.stem[16:-7], duration, {"mode":"save"}, request)
+                session = dict(id=key(), request=request, original=original, started=stamp(), frames=0, events=[])
+                doc["sessions"].append(session)
+                doc.update(state="recording")
+                self.commit(doc)
+                writer = Pieces(self, doc, session)
+                writer.begin(position, rate, reason="从普通录音复制")
+                try:
+                    while data := wav.readframes(FLUSH):
+                        writer.write(data)
+                    writer.seal()
+                finally:
+                    writer.close()
+                require(session["frames"] == frames and os.fstat(file.fileno()).st_mtime_ns == stat.st_mtime_ns,
+                        MODIFIED)
+        session.update(ended=stamp(), reason="已复制普通录音")
+        doc.update(state="saved", reason="普通录音已保留在原位")
+        self.commit(doc)
+        return describe(doc)
 
     def new(self, title, duration, options, request=None):
         # Replaying the initial start after a lost response (even after restart)

@@ -47,7 +47,7 @@ class Tasks:
         self.history = [r for i,r in enumerate(self.history) if i < 100 or r["state"] in LIVE]
         save(self.file, self.history)
 
-    def submit(self, title, func, uid="", cleanup=None, request=None, origin=None):
+    def submit(self, title, func, uid="", cleanup=None, request=None, origin=None, completed=None):
         with self.mutex:
             if request is not None:
                 require(isinstance(request, str) and re.fullmatch("[a-f0-9]{64}",request), "请求编号格式不符")
@@ -72,7 +72,7 @@ class Tasks:
                 # must not leave an unserviceable job blocking shutdown.
                 self.history = previous
                 raise
-            self.queue.put((task, func, cleanup))
+            self.queue.put((task, func, cleanup, completed))
             return {"task": task["id"]}
 
     def cancel(self, task):
@@ -85,9 +85,9 @@ class Tasks:
 
     def work(self):
         while True:
-            task, action, cleanup = self.queue.get()
+            task, action, cleanup, completed = self.queue.get()
             try:
-                self.perform(task, action)
+                self.perform(task, action, completed)
             finally:
                 if cleanup:
                     try:
@@ -95,9 +95,9 @@ class Tasks:
                     except OSError:
                         pass
                 self.queue.task_done()
-                del task, action, cleanup
+                del task, action, cleanup, completed
 
-    def perform(self, task, action):
+    def perform(self, task, action, completed=None):
         def update(note, uid=None):
             with self.mutex:
                 if uid:
@@ -125,4 +125,14 @@ class Tasks:
             core.progress.reset(token)
         with self.mutex:
             task.update(state=final[0], message=final[1], ended=now())
-            self.save()
+            # A full disk must not strand the rest of the queue. Persist the
+            # recording receipt independently of the bounded task history.
+            if completed:
+                try:
+                    completed(task)
+                except (OSError, ValueError):
+                    task["message"] += " · 独立回执未保存，请核对资料库"
+            try:
+                self.save()
+            except (OSError, ValueError):
+                task["message"] += " · 任务记录保存失败，请核对磁盘与结果"

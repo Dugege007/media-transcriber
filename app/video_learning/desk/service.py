@@ -85,18 +85,19 @@ class Workspace:
         return {**self.components.inspect(), "api": any(x["provider"] != "review" for x in cloud["profiles"]),
                 "home": str(self.home), "cloud": cloud}
 
-    def prepare(self, source, options, progress):
+    def prepare(self, source, options, progress, *, expected_hash=None):
         with lock(self.components.path):
-            return self._prepare(source,options,progress)
+            return self._prepare(source,options,progress,expected_hash=expected_hash)
 
-    def _prepare(self, source, options, progress):
+    def _prepare(self, source, options, progress, *, expected_hash=None):
         validate(options)
         self.components.ensure("ffmpeg")
         if not isinstance(source,Path):
             self.components.ensure("downloader")
         sid = series_of(self.catalog.load(), options.get("series",""))
         progress("正在核验原件")
-        item = jobs.prepare(self.home, source, audio_index=options.get("audio_index",0))
+        item = jobs.prepare(self.home, source, audio_index=options.get("audio_index",0),
+                            expected_hash=expected_hash)
         uid = item["id"]
         self.catalog.attach(uid, series=sid)
         progress("已保存原件", uid)

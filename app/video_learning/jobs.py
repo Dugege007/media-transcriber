@@ -95,9 +95,11 @@ def _intake(folder, source, local, expected, browser, downloader):
 
 
 def prepare(root, raw, *, expected=None, browser=None, extra=(), audio_index=0,
-            with_audio=True, downloader=None):
+            with_audio=True, downloader=None, expected_hash=None):
     """Validate before deriving audio. Same content under another local name reuses the job."""
     source, local = sources.identify(raw, extra=extra, audio_index=audio_index)
+    if expected_hash is not None:
+        require(local is not None and source["identity"] == expected_hash, "录音版本已变化，请重新核对")
     folder = directory(root, source["id"])
     with lock(folder):
         immutable(child(folder, "source.json"), source)

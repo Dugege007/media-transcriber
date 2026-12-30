@@ -35,6 +35,15 @@
 .smPieces{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0;overflow-y:auto;max-height:170px}
 .smHole{border-top:1px solid var(--line);padding-top:9px;font-variant-numeric:tabular-nums}
 #smMargin{width:74px;min-height:32px;padding:4px 8px}
+#smVersion{width:auto;max-width:100%}
+#smMode{width:auto;max-width:100%;flex:1;min-width:155px}
+.smReceipt{font-size:13px;border-left:3px solid #7cac9f;background:var(--ground);padding:8px 10px;overflow-wrap:anywhere}
+#recDialog .row{flex-wrap:wrap;gap:8px}
+#recLive .row{flex-wrap:nowrap}
+#recDialog .smBox summary{cursor:pointer;color:var(--accent)}
+#recDialog .smBox .fieldgrid{margin-block:8px}
+#recDialog .wrap{overflow-wrap:anywhere}
+#recDialog .notice .textbtn{margin-left:12px}
 #programmeClock{margin:16px 0;padding:12px 0;border-block:1px solid #ffffff33}
 #programmeClock strong,#programmeClock b{font-size:18px;color:white}
 .smBar{height:4px;background:#ffffff30;margin:8px 0;overflow:hidden;border-radius:5px}
