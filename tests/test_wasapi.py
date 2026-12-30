@@ -77,6 +77,8 @@ import array, io, math, wave, winsound
 buf = io.BytesIO()
 with wave.open(buf, 'wb') as f:
     f.setparams((1, 2, 48000, 0, 'NONE', ''))
+    # A listed render session can still be playing its silent lead-in.
+    f.writeframesraw(bytes(48000 * 2 * 4 // 5))
     f.writeframes(array.array('h', (int(130 * math.sin(i * math.tau * 660 / 48000))
                                    for i in range(144000))).tobytes())
 winsound.PlaySound(buf.getvalue(), winsound.SND_MEMORY | winsound.SND_NODEFAULT)
@@ -92,18 +94,30 @@ winsound.PlaySound(buf.getvalue(), winsound.SND_MEMORY | winsound.SND_NODEFAULT)
                 for target in (key, silent):
                     samples = array("h")
                     stop = threading.Event()
-                    timer = threading.Timer(.65, stop.set)
+                    window = int(.65 * wasapi.RATE) * wasapi.CHANNELS
+
+                    def receive(block):
+                        # Allow bounded startup only for the audible control.
+                        # Check the silent process from its very first packet.
+                        if target == key and not samples and max(map(abs, memoryview(block).cast("h"))) <= 5:
+                            return
+                        samples.frombytes(block)
+                        if len(samples) >= window:
+                            stop.set()
+
+                    timer = threading.Timer(3, stop.set)
                     timer.start()
                     try:
-                        wasapi.capture(target, stop, samples.frombytes)
+                        wasapi.capture(target, stop, receive)
                     finally:
                         timer.cancel()
+                        timer.join()
                     duration = len(samples) / (wasapi.RATE * wasapi.CHANNELS)
-                    self.assertTrue(.2 <= duration <= .8, duration)
-                    peak = max(map(abs, samples))
+                    self.assertTrue(.65 <= duration <= .8, duration)
                     if target == key:
-                        self.assertGreater(peak, 5)
+                        self.assertGreater(max(map(abs, samples[:window//2])), 5)
+                        self.assertGreater(max(map(abs, samples[window//2:])), 5)
                     else:
                         self.assertIsNone(playing.poll())
-                        self.assertLessEqual(peak, 2)  # PCM conversion dither
+                        self.assertLessEqual(max(map(abs, samples)), 2)  # PCM conversion dither
         self.assertEqual(playing.returncode, 0)
