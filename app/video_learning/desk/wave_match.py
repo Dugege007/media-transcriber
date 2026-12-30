@@ -1,5 +1,6 @@
 """Conservative stereo suffix/prefix alignment. Never infer an edit from elapsed time."""
 from math import sqrt, sumprod
+from statistics import median
 
 from .record_store import RATE, FRAME
 
@@ -11,18 +12,21 @@ STEP = RATE // 50
 PEAK = .997
 DISTANCE = .035
 ENERGY = 40
+MIN_WINDOWS = 10
+QUANTIZATION = 4
 
 
-def _correlation(a, b):
+def _compare(a, b):
+    """Return correlation and relative level only for two usable signals."""
     n = len(a)
     if n == 0 or n != len(b):
-        return 0.
+        return 0., None
     sa, sb = sum(a), sum(b)
     x = n * sumprod(a, a) - sa * sa
     y = n * sumprod(b, b) - sb * sb
     if min(x, y) <= (ENERGY * n) ** 2:
-        return 0.
-    return min(1., (n * sumprod(a, b) - sa * sb) / sqrt(x * y))
+        return 0., None
+    return min(1., (n * sumprod(a, b) - sa * sb) / sqrt(x * y)), sqrt(y / x)
 
 
 def _envelope(pcm):
@@ -62,7 +66,7 @@ def _candidates(a, b):
     peaks = []
     for lag in range(span, min(len(left), len(right)) + 1):
         index = len(left) - lag
-        score = _correlation(left[index:index+span], ref)
+        score, _ = _compare(left[index:index+span], ref)
         if score >= .45:
             peaks.append((score, index))
     best = []
@@ -84,7 +88,7 @@ def _candidates(a, b):
         last = min(len(a)//2 - MINIMUM, index * STEP + STEP)
         for k in range(first, last+1):
             sample = list(a[2*k+channel:2*(k+MINIMUM):1538])
-            score = _correlation(sample, ref)
+            score, _ = _compare(sample, ref)
             if score > .89:
                 scores.append((score, k))
         if scores:
@@ -100,6 +104,8 @@ def _evidence(a, b, frames):
     left = a[len(a)-2*frames:]
     right = b[:2*frames]
     blocks, levels = [], []
+    gains = [[], []]
+    quiet = [[], []]
     for begin in range(0, frames, RATE//5):
         end = min(frames, begin + RATE//5)
         # Check both channels independently and every sample of this block.
@@ -119,19 +125,35 @@ def _evidence(a, b, frames):
                 if x != y:
                     return 0., len(blocks), "尾部声音不一致"
                 continue
-            value = _correlation(x, y)
-            # Quiet equal samples are not positive evidence. Allow a few
-            # quantization steps on low-variance blocks from actual playback.
-            if not value and (x == y or all(abs(a-b) <= 4 for a,b in zip(x,y))):
+            value, gain = _compare(x, y)
+            if gain is None:
+                # Weak audio cannot locate a cut. Recheck an apparent mismatch
+                # against the independent, clear windows of this channel.
+                if x != y and any(abs(u - v) > QUANTIZATION for u, v in zip(x, y)):
+                    quiet[channel].append(slice(begin*2+channel, end*2+channel, 2))
                 continue
             if value < PEAK:
                 return value, len(blocks), "声道局部波形不一致，可能有漂移或内容替换"
+            gains[channel].append(gain)
             evidence.append(value)
         levels.append(level)
         if evidence:
             blocks.append(min(evidence))
-    if len(blocks) < 10 or max(levels) < 4*ENERGY:
+    if len(blocks) < MIN_WINDOWS or max(levels) < 4*ENERGY:
         return 0., len(blocks), "有效声音不足，不能用静音定位"
+    for channel, regions in enumerate(quiet):
+        if not regions:
+            continue
+        if len(gains[channel]) < MIN_WINDOWS:
+            return 0., len(blocks), "该声道可核对的声音太轻，请回听或重新补录"
+        # Predict the louder side in its original integer PCM units. Derive
+        # one gain per channel, never from the disputed samples themselves.
+        gain = median(gains[channel])
+        soft, loud = (left, right) if gain >= 1. else (right, left)
+        scale = max(gain, 1. / gain)
+        for region in regions:
+            if any(abs(round(u * scale) - v) > QUANTIZATION for u, v in zip(soft[region], loud[region])):
+                return 0., len(blocks), "轻声部分与其他位置的音量变化不符，请回听核对"
     if max(levels) - min(levels) < max(levels) * .015:
         # Distinguish broadband material from repeated tones and steady noise.
         sample = list(left[:2*RATE:43])

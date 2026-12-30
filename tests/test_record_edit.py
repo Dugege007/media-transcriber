@@ -1,6 +1,7 @@
 """Calibration and hold-out sets have different seeds. Checks cover the final waveform."""
 import hashlib
 import threading
+from array import array
 from unittest.mock import patch
 
 from support import Sandbox, core
@@ -17,8 +18,59 @@ def fixture(seed, seconds):
 
 
 class Match(Sandbox):
+    def test_replay_gain_crossing_quiet_threshold_needs_independent_evidence(self):
+        source = array("h", fixture("speech-with-quiet-tail", 8))
+        # A soft syllable with a few transients. Its variance drops below the
+        # anchor threshold when replayed even slightly more quietly.
+        first = 3*RATE*2
+        stop = first+RATE*2//5
+        source[first:stop] = array("h", (v//466 for v in source[first:stop]))
+        source[first+16] = source[first+17] = 177
+        original = source[:12*RATE].tobytes()
+        for gain in (.95, .75, .5):
+            with self.subTest(gain=gain):
+                replay = array("h", (round(v*gain) for v in source[4*RATE:]))
+                for a, b in [(original, replay.tobytes()),
+                             (array("h", (round(v*gain) for v in source[:12*RATE])).tobytes(),
+                              source[4*RATE:].tobytes())]:
+                    result = wave_match.match(a, b)
+                    self.assertTrue(result["automatic"], result)
+                    self.assertEqual(result["frames"], 4*RATE)
+                # Changing just the quiet right channel must still invalidate the join.
+                at = first-4*RATE+1
+                region = slice(at, at+stop-first, 2)
+                replay[region] = array("h", (-v for v in replay[region]))
+                self.assertFalse(wave_match.match(original, replay.tobytes())["automatic"])
+
+    def test_compare_in_integer_pcm_steps_and_never_count_weak_windows(self):
+        reference = array("h", fixture("gain-proof", 2))
+        playback = array("h", (round(v * .4999) for v in reference))
+        a = array("h", [0]) * (RATE*2)
+        b = a[:]
+        a[4], b[4] = 176, 90  # 90 / .4999 rounds to 180, four steps from 176.
+
+        def compare(trim=0):
+            left, right = reference[trim:] + a, playback[trim:] + b
+            return wave_match._evidence(left, right, len(left)//2)
+
+        score, count, reason = compare()
+        self.assertFalse(reason)
+        self.assertEqual(count, 10)
+        self.assertGreaterEqual(score, wave_match.PEAK)
+        self.assertTrue(compare(RATE*2//5)[2])  # only nine clear windows
+        b[4] = 91  # six steps, no longer explained by rounding
+        self.assertTrue(compare()[2])
+
+    def test_quiet_channel_cannot_borrow_gain_from_the_other_channel(self):
+        original = array("h", fixture("channel-evidence", 4))
+        original[1::2] = array("h", [0]) * (len(original)//2)
+        original[17] = 154
+        replay = array("h", (v//2 for v in original))
+        result = wave_match.match(original.tobytes(), replay.tobytes())
+        self.assertFalse(result["automatic"])
+        self.assertIn("声道", result["reason"])
+
     def test_low_level_replay_keeps_both_sides_for_manual_review(self):
-        from array import array
         quiet = array("h", (n//256 for n in memoryview(fixture("low-gain", 8)).cast("h")))
         # A small quantization difference prevents a byte-identical anchor.
         a = quiet[:12*RATE].tobytes()
@@ -28,7 +80,6 @@ class Match(Sandbox):
         self.assertIn("太轻",result["reason"])
 
     def test_quieter_channel_cannot_be_masked_by_the_louder_one(self):
-        from array import array
         source = array("h", fixture("two channels", 11))
         source[1::2] = array("h", (sample//50 for sample in source[1::2]))
         first = source[:16*RATE].tobytes()
