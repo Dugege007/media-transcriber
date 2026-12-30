@@ -12,8 +12,8 @@ import sys
 COMMAND = r"""
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
-$root = $env:TINGYU_PORTABLE_ROOT
-$dest = $env:TINGYU_SHORTCUT_DIRECTORY
+$root = $env:MEDIA_TRANSCRIBER_PORTABLE_ROOT
+$dest = $env:MEDIA_TRANSCRIBER_SHORTCUT_DIRECTORY
 if (-not $dest) { $dest = [Environment]::GetFolderPath('DesktopDirectory') }
 if (-not $dest -or -not (Test-Path -LiteralPath $dest -PathType Container)) { exit 4 }
 $file = Join-Path $dest '音视频转写助手.lnk'
@@ -47,8 +47,8 @@ def create(root, directory=None):
         if f.is_symlink() or not f.is_file() or not f.resolve().is_relative_to(root):
             raise ValueError("请先把压缩包完整解压到固定文件夹")
     runner = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
-    env = dict(os.environ, TINGYU_PORTABLE_ROOT=str(root),
-               TINGYU_SHORTCUT_DIRECTORY=str(directory.resolve(strict=True)) if directory else "")
+    env = dict(os.environ, MEDIA_TRANSCRIBER_PORTABLE_ROOT=str(root),
+               MEDIA_TRANSCRIBER_SHORTCUT_DIRECTORY=str(directory.resolve(strict=True)) if directory else "")
     res = subprocess.run([str(runner), "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden",
                           "-Command", COMMAND], capture_output=True, env=env, timeout=30,
                          creationflags=subprocess.CREATE_NO_WINDOW)

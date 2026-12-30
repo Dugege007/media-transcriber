@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from .. import jobs, speakers, tracks
 from ..core import child, lock, read, require, save
-from . import identity
+from . import identity, storage_dir
 
 
 def now():
@@ -59,7 +59,7 @@ def revise(folder, tid, base, labels, engine, evidence):
 class Catalog:
     def __init__(self, home):
         self.home = home.resolve()
-        self.base = child(self.home, ".tingyu")
+        self.base = storage_dir(self.home)
         self.file = child(self.base, "catalog.json")
         self.mutex = threading.RLock()
 

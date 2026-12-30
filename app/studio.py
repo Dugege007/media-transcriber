@@ -10,18 +10,17 @@ SCRIPTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS))
 from video_learning import jobs  # noqa: E402
 from video_learning.core import Problem, read, require  # noqa: E402
-from video_learning.desk import bridge, server  # noqa: E402
+from video_learning.desk import APP_ID, bridge, server, storage_dir  # noqa: E402
 from video_learning.desk.catalog import Catalog  # noqa: E402
 from video_learning.desk.service import Workspace, export  # noqa: E402
 
 VERSION = read(SCRIPTS/"video_learning"/"desk"/"version.json")["version"]
-PROFILE = Path.home()/".tingyu"
 
 
 def parser():
     p = argparse.ArgumentParser(description="音视频转写助手 · Media Transcriber")
     p.add_argument("--home",type=Path,default=jobs.home(),help="资料库位置")
-    p.add_argument("--state",type=Path,default=PROFILE,help="本机组件与配置位置")
+    p.add_argument("--state",type=Path,help="本机组件与配置位置")
     p.add_argument("--isolated",action="store_true",help="只使用本应用安装的音视频程序和模型")
     sub = p.add_subparsers(dest="action")
     sub.add_parser("open",help="启动或重新打开本机工作台")
@@ -54,11 +53,12 @@ def client(a):
     args = ["-B","-X","utf8",str(SCRIPTS/"studio.py"),"--home",str(a.home),"--state",str(a.state)]
     if a.isolated:
         args.append("--isolated")
-    return {"mcpServers":{"tingyu":{"command":str(exe),"args":[*args,"mcp"]}}}
+    return {"mcpServers":{APP_ID:{"command":str(exe),"args":[*args,"mcp"]}}}
 
 
 def execute(a):
-    a.home,a.state = a.home.expanduser().resolve(),a.state.expanduser().resolve()
+    a.home = a.home.expanduser().resolve()
+    a.state = a.state.expanduser().resolve() if a.state else storage_dir(Path.home().resolve())
     if a.action == "mcp":
         return bridge.loop(Catalog(a.home),VERSION,a.allow_notes)
     if a.action == "config":

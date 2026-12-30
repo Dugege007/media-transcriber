@@ -10,6 +10,47 @@ from support import Sandbox, core, jobs, tracks
 from video_learning.desk import bridge, components, credentials, online, providers, server, service, tasks
 
 
+class Storage(Sandbox):
+    def test_new_and_existing_libraries_keep_separate_indexes(self):
+        from video_learning.desk.catalog import Catalog
+
+        current = Catalog(self.library)
+        self.assertEqual(current.base, self.library / ".media-transcriber")
+        uid = current.make_series("新节目")["series"]
+        self.assertIn(uid, Catalog(self.library).listing()["series"])
+
+        other = self.root / "已有资料"
+        legacy = other / ".tingyu"
+        legacy.mkdir(parents=True)
+        old = Catalog(other)
+        self.assertEqual(old.base, legacy)
+        series = old.make_series("已有节目")["series"]
+        self.assertIn(series, Catalog(other).listing()["series"])
+        self.assertFalse((other / ".media-transcriber").exists())
+
+        # A stale legacy folder must not override an existing current library.
+        (self.library / ".tingyu").mkdir()
+        self.assertIn(uid, Catalog(self.library).listing()["series"])
+
+    def test_default_profile_and_explicit_override(self):
+        from pathlib import Path
+        import studio
+
+        def profile(*args):
+            parsed = studio.parser().parse_args(["--home",str(self.library),*args,"config"])
+            config = studio.execute(parsed)["mcpServers"]["media-transcriber"]["args"]
+            return Path(config[config.index("--state")+1])
+
+        with patch.object(Path, "home", return_value=self.root):
+            self.assertEqual(profile(), self.root / ".media-transcriber")
+            legacy = self.root / ".tingyu"
+            legacy.mkdir()
+            self.assertEqual(profile(), legacy)
+            custom = self.root / "指定位置"
+            self.assertEqual(profile("--state",str(custom)), custom)
+            self.assertFalse((self.root / ".media-transcriber").exists())
+
+
 class DeskFixture(Sandbox):
     def setUp(self):
         super().setUp()
@@ -171,18 +212,27 @@ class Desk(DeskFixture):
         def call(tool,args,write=False):
             data = dict(jsonrpc="2.0",id=8,method="tools/call",params={"name":tool,"arguments":args})
             return bridge.dispatch(self.app.catalog,data,"0.1",write)["result"]
-        result = call("tingyu_find",{"query":"节目"})
+        result = call("media_transcriber_find",{"query":"节目"})
+        self.assertEqual(call("tingyu_find",{"query":"节目"}),result)
         self.assertNotIn(str(self.library),str(result))
         self.assertNotIn("开场",str(result))
         args = {"uid":self.uid,"body":"本地笔记","at":0}
         self.assertTrue(call("tingyu_add_note",args)["isError"])
-        self.assertNotIn("isError",call("tingyu_add_note",args,True))
-        self.assertIn("本地笔记",str(call("tingyu_notes",{"uid":self.uid})))
-        self.assertIn("开场",str(call("tingyu_lines",{"uid":self.uid,"track":tid,"limit":1})))
-        self.assertTrue(call("tingyu_lines",{"uid":self.uid,"limit":201})["isError"])
-        self.assertTrue(call("tingyu_lines",{"uid":"../secret"})["isError"])
-        self.assertTrue(call("tingyu_install",{})["isError"])
+        self.assertTrue(call("media_transcriber_add_note",args)["isError"])
+        self.assertNotIn("isError",call("media_transcriber_add_note",args,True))
+        self.assertIn("本地笔记",str(call("media_transcriber_notes",{"uid":self.uid})))
+        self.assertIn("开场",str(call("media_transcriber_lines",{"uid":self.uid,"track":tid,"limit":1})))
+        self.assertTrue(call("media_transcriber_lines",{"uid":self.uid,"limit":201})["isError"])
+        self.assertTrue(call("media_transcriber_lines",{"uid":"../secret"})["isError"])
+        self.assertTrue(call("media_transcriber_install",{})["isError"])
         self.assertIsNone(bridge.dispatch(self.app.catalog,dict(method="notifications/initialized"),"0.1"))
+
+    def test_current_tool_names_and_permissions(self):
+        init = bridge.dispatch(self.app.catalog,dict(jsonrpc="2.0",id=1,method="initialize"),"test")
+        self.assertEqual(init["result"]["serverInfo"]["name"],"media-transcriber")
+        names = {"media_transcriber_find","media_transcriber_lines","media_transcriber_notes"}
+        self.assertEqual({t["name"] for t in bridge.methods()},names)
+        self.assertEqual({t["name"] for t in bridge.methods(True)},names | {"media_transcriber_add_note"})
 
     def test_tasks_cancel_cleanup_crash_and_reopen(self):
         worker = self.app.tasks

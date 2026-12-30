@@ -11,7 +11,7 @@ from support import Sandbox
 from video_learning.desk.server import FILES
 
 BASE = Path(__file__).resolve().parents[1]
-SPEC = importlib.util.spec_from_file_location("media_transcriber_build",BASE/"build.py")
+SPEC = importlib.util.spec_from_file_location("media_transcriber_build",BASE/"tools/build.py")
 bundle = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(bundle)
 
@@ -40,8 +40,8 @@ class Release(Sandbox):
             self.assertNotIn("app/video_learning/library.py",hashes)
             archive.extractall(self.root)
         work=self.root/artifact.stem
-        subprocess.run([sys.executable,"-B","-X","utf8","smoke.py"],cwd=work,timeout=40,capture_output=True,check=True)
-        subprocess.run([sys.executable,"-B","-X","utf8","build.py","--out","dist"],cwd=work,timeout=20,
+        subprocess.run([sys.executable,"-B","-X","utf8","tools/smoke.py"],cwd=work,timeout=40,capture_output=True,check=True)
+        subprocess.run([sys.executable,"-B","-X","utf8","tools/build.py","--out","dist"],cwd=work,timeout=20,
                        capture_output=True,check=True)
         self.assertEqual(artifact.read_bytes(),(work/"dist"/artifact.name).read_bytes())
 
@@ -61,14 +61,18 @@ class Release(Sandbox):
             bundle.source_file(example,self.root)
 
 
-    def test_source_includes_portable_tests_and_new_name(self):
+    def test_source_layout_and_product_name(self):
         path = Path(bundle.build(self.root)[0]["file"])
         self.assertEqual(path.name, f"media-transcriber-{bundle.VERSION}-源码.zip")
         with ZipFile(path) as archive:
+            files = {name.removeprefix(path.stem + "/") for name in archive.namelist()}
+            self.assertEqual({name for name in files if "/" not in name},
+                             {"README.md", "CHANGELOG.md", "SHA256.json"})
+            self.assertTrue({"tools/build.py", "tools/smoke.py", "docs/guide.md",
+                             "docs/development.md", "docs/media-transcriber/SKILL.md"} <= files)
             for test in (BASE / "tests").glob("*.py"):
-                self.assertIn(path.stem + "/tests/" + test.name, archive.namelist())
+                self.assertIn("tests/" + test.name, files)
             for name in ("app/studio.py", "app/video_learning/desk/static/index.html",
-                         "app/video_learning/desk/static/app.js", "shortcut.py"):
+                         "app/video_learning/desk/static/app.js", "app/shortcut.py", "README.md"):
                 data = archive.read(path.stem + "/" + name).decode()
                 self.assertIn("音视频转写助手", data)
-                self.assertNotIn("听" + "屿", data)

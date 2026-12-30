@@ -5,6 +5,7 @@ import time
 
 from .. import core
 from ..core import Problem, child, read, require, save
+from . import APP_ID
 from .catalog import key, now
 from .timing import Meter, display
 
@@ -30,7 +31,7 @@ class Tasks:
                 task.update(state="failed", message="上次运行已中断。请核对已有材料，再从资料详情继续")
         if self.history:
             self.save()
-        threading.Thread(target=self.work, name="tingyu-jobs", daemon=True).start()
+        threading.Thread(target=self.work, name=f"{APP_ID}-jobs", daemon=True).start()
 
     def list(self):
         with self.mutex:

@@ -42,13 +42,14 @@ function settingsLocal(){
     <small>资料和个人配置与程序分开保存。分享便携包时，请勿附上这些目录。</small></div>`
 }
 function settingsAI(){
+  const server=boot.platform.mcpServers['media-transcriber']
   return `<div class="sheet"><div class="row">${ill('link')}<div><h2>连接 AI 平台</h2><small>可选 · 本机 MCP 标准输入输出</small></div></div>
     <p>在支持本地 MCP 的客户端里添加服务，使用下面的命令和参数。默认可查找节目、按时间读逐字稿和查看笔记。关闭网页后也能使用。</p>
     ${info('只把配置交给你信任的客户端。连接后，客户端可以读取本机资料库的文字，可能将文字发送给它使用的模型。')}
     <div><div class="between"><b>本机配置</b>${btn('copyAI','复制配置','copy','tiny')}</div><pre id="connection">${esc(JSON.stringify(boot.platform,null,2))}</pre></div>
     <details><summary>平台只提供命令和参数两个输入框</summary>
     <p class="muted">传输方式选 stdio。参数按下列顺序逐个添加，包含空格的路径作为一个参数。</p>
-    <pre>${esc('命令\n'+boot.platform.mcpServers.tingyu.command+'\n\n参数\n'+boot.platform.mcpServers.tingyu.args.join('\n'))}</pre></details></div>
+    <pre>${esc('命令\n'+server.command+'\n\n参数\n'+server.args.join('\n'))}</pre></details></div>
     <section class="sheet"><h2>直接分享整理结果</h2><p>无需安装 AI 客户端。在详情里导出 Markdown 文件或 SRT 字幕，按需交给其他平台。导出前请核对发言人并检查笔记中是否有隐私。</p></section>`
 }
 renderers.settings=()=>{

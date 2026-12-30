@@ -94,10 +94,10 @@ def model_path(engine):
     if engine == "pyannote":
         configured = os.getenv("VIDEO_LEARNING_PYANNOTE")
         return Path(configured).expanduser().resolve() if configured else None
-    extras = os.getenv("TINGYU_COMPONENTS")
+    extras = os.getenv("MEDIA_TRANSCRIBER_COMPONENTS")
     if extras:
         path = child(Path(extras), "speakers")
-        if path.is_dir() or os.getenv("TINGYU_INHERIT") == "0":
+        if path.is_dir() or os.getenv("MEDIA_TRANSCRIBER_INHERIT") == "0":
             return path
     base = Path(os.getenv("LOCALAPPDATA") or Path.home()/".local"/"share")
     return Path(os.getenv("VIDEO_LEARNING_SPEECH") or base/"CodeXVideo"/"speaker-tools").resolve()

@@ -11,14 +11,15 @@ from pathlib import Path
 import re
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
-HERE = Path(__file__).resolve().parent
-APP = HERE / "app"
+ROOT = Path(__file__).resolve().parents[1]
+APP = ROOT / "app"
 RUNTIME_URL = "https://www.python.org/ftp/python/3.14.11/python-3.14.11-embed-amd64.zip"
 RUNTIME_SHA = "52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964"
 CORE = "__init__ core diarizer editions jobs media sources speakers tracks windows".split()
 DESK = "__init__ bridge catalog components credentials identity online providers reconcile review server service tasks timing vectors".split()
 STATIC = "index.html ui.css logo.svg icons.js app.js library.js setup.js ingest.js reading.js profiles.js speech.js review.js".split()
-DOCS = ["README.md", "CHANGELOG.md", "media-transcriber/SKILL.md"]
+DOCS = ("README.md", "CHANGELOG.md", "docs/guide.md", "docs/development.md",
+        "docs/media-transcriber/SKILL.md")
 TESTS = ("support.py", "test_media.py", "test_studio_desk.py", "test_studio_profiles.py",
          "test_studio_release.py", "test_studio_speech.py", "test_video_learning_windows.py")
 VERSION = json.loads((APP / "video_learning/desk/version.json").read_text(encoding="utf-8"))["version"]
@@ -37,12 +38,12 @@ def source_file(path, parent):
 def sources():
     if not re.fullmatch(r"\d+\.\d+\.\d+", VERSION):
         raise ValueError("版本号无效")
-    paths = ["studio.py"] + [f"video_learning/{m}.py" for m in CORE]
+    paths = ["studio.py", "shortcut.py"] + [f"video_learning/{m}.py" for m in CORE]
     paths += [f"video_learning/desk/{m}.py" for m in DESK]
     paths += [f"video_learning/desk/{m}.json" for m in ("version","packages")]
     paths += [f"video_learning/desk/static/{p}" for p in STATIC]
     out = {"app/"+p:source_file(APP/p,APP) for p in paths}
-    out.update({p:source_file(HERE/p,HERE) for p in DOCS})
+    out.update({p:source_file(ROOT/p,ROOT) for p in DOCS})
     return out
 
 
@@ -107,13 +108,12 @@ def archive(out, name, files):
 def build(out, runtime_file=None):
     out.mkdir(parents=True,exist_ok=True)
     base=sources()
-    shortcut=source_file(HERE/"shortcut.py",HERE)
-    source={**base, "shortcut.py":shortcut, "build.py":source_file(HERE/"build.py",HERE),
-            "smoke.py":source_file(HERE/"smoke.py",HERE)}
-    source.update({"tests/"+f: source_file(HERE/"tests"/f, HERE) for f in TESTS})
+    source=base.copy()
+    source.update({p:source_file(ROOT/p,ROOT) for p in ("tools/build.py","tools/smoke.py")})
+    source.update({"tests/"+f: source_file(ROOT/"tests"/f, ROOT) for f in TESTS})
     results=[archive(out,PREFIX+"-源码",source)]
     if runtime_file:
-        portable={**base,**runtime(runtime_file),"app/shortcut.py":shortcut,"media-transcriber.ico":icon(),
+        portable={**base,**runtime(runtime_file),"media-transcriber.ico":icon(),
                   "打开音视频转写助手.cmd":launcher("studio.py"," --isolated open"),
                   "创建桌面快捷方式.cmd":launcher("shortcut.py")}
         results.append(archive(out,PREFIX+"-Windows-x64",portable))

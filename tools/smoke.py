@@ -5,8 +5,7 @@ import subprocess
 import sys
 import tempfile
 
-HERE=Path(__file__).resolve().parent
-APP = HERE / "app"
+APP = Path(__file__).resolve().parents[1] / "app"
 
 
 def smoke():
@@ -23,11 +22,13 @@ def smoke():
         assert not request("list")["items"]
         series=request("call","newSeries",data={"title":"示例节目"})["series"]
         assert request("list")["series"][series]["title"]=="示例节目"
-        config=request("config")["mcpServers"]["tingyu"]
+        config=request("config")["mcpServers"]["media-transcriber"]
         assert config["args"][-1]=="mcp"
         spec={"jsonrpc":"2.0","id":1,"method":"tools/list"}
         answer=request("mcp",data=spec)
-        assert {t["name"] for t in answer["result"]["tools"]}=={"tingyu_find","tingyu_lines","tingyu_notes"}
+        assert {t["name"] for t in answer["result"]["tools"]} == {
+            "media_transcriber_find", "media_transcriber_lines", "media_transcriber_notes"
+        }
         print("OK: isolated CLI, Unicode series and read-only MCP")
 
 

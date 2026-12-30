@@ -119,14 +119,14 @@ def tools_dir():
 
 
 def tool(name, required=True):
-    extras = os.getenv("TINGYU_COMPONENTS")
+    extras = os.getenv("MEDIA_TRANSCRIBER_COMPONENTS")
     if extras:
         group = {"ffmpeg": "ffmpeg", "ffprobe": "ffmpeg", "whisper-cli": "whisper", "yt-dlp": "downloader"}
         if name in group:
             candidate = child(Path(extras), group[name], name + (".exe" if os.name == "nt" else ""))
             if candidate.is_file():
                 return str(candidate)
-            if os.getenv("TINGYU_INHERIT") == "0":
+            if os.getenv("MEDIA_TRANSCRIBER_INHERIT") == "0":
                 require(not required, f"缺少 {name}，可前往设置安装")
                 return None
     file = tools_dir() / (name + (".exe" if os.name == "nt" else ""))

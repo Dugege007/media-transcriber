@@ -18,6 +18,7 @@ Thumbs.db
 # Private application state, models and imported media
 .env
 .env.*
+.media-transcriber/
 .tingyu/
 accounts/
 sessions/

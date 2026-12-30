@@ -9,6 +9,7 @@ from urllib.request import getproxies, proxy_bypass
 from uuid import uuid4
 
 from ..core import Problem, require
+from . import APP_ID
 
 
 SERVICES = {
@@ -115,7 +116,7 @@ def _payload(provider, model, key, data):
     if provider == "doubao":
         headers.update({"X-Api-Key": key, "X-Api-Resource-Id": model,
                         "X-Api-Request-Id": str(uuid4()), "X-Api-Sequence": "-1"})
-        body = {"user": {"uid": "tingyu"}, "audio": {"data": base64.b64encode(data).decode("ascii")},
+        body = {"user": {"uid": APP_ID}, "audio": {"data": base64.b64encode(data).decode("ascii")},
                 "request": {"model_name": "bigmodel", "enable_itn": True, "enable_punc": True}}
     else:
         headers["Authorization"] = "Bearer "+key
@@ -124,7 +125,7 @@ def _payload(provider, model, key, data):
             content = [{"type": "input_audio", "input_audio": {"data": audio}}]
             body = {"model": model, "messages": [{"role": "user", "content": content}], "stream": False}
         else:
-            mark = "----tingyu-"+secrets.token_hex(20)
+            mark = f"----{APP_ID}-{secrets.token_hex(20)}"
             headers["Content-Type"] = "multipart/form-data; boundary="+mark
             form = (f'--{mark}\r\nContent-Disposition: form-data; name="model"\r\n\r\n{model}\r\n'
                     f'--{mark}\r\nContent-Disposition: form-data; name="file"; filename="speech.wav"\r\n'

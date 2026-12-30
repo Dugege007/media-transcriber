@@ -101,8 +101,8 @@ class Components:
 
     def apply(self):
         # Only the standalone process opts in. Other programs keep their original paths.
-        os.environ["TINGYU_COMPONENTS"] = str(self.path)
-        os.environ["TINGYU_INHERIT"] = "1" if self.inherit else "0"
+        os.environ["MEDIA_TRANSCRIBER_COMPONENTS"] = str(self.path)
+        os.environ["MEDIA_TRANSCRIBER_INHERIT"] = "1" if self.inherit else "0"
         self.model = self.config().get("model")
         choices = self.models()
         if self.model not in choices:
