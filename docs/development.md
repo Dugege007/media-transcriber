@@ -41,12 +41,24 @@ python -B -X utf8 tools/smoke.py
 
 系统内录只通过带会话授权的工作台提供。默认测试使用合成 PCM 帧。在有播放设备的 Windows 11 上，可设置 `$env:MT_TEST_AUDIO_DEVICE='1'` 后运行上述测试，额外播放数秒低音量测试音，分别采集发声和静音测试进程。不会打开麦克风。
 
+从源码运行时，普通录音与手动补录可直接使用。若要验证 Windows 播放器联动和局部识别，先执行下列命令。编译输出在忽略的 `build/` 中，源码包只带构建材料。
+
+```powershell
+python -B -X utf8 tools/player.py
+python -B -X utf8 tools/player.py --check-clocks
+```
+
+第二条命令只在内存绘制合成数字，分别记录正确、拒绝和误读的数量。退出码 0 表示该环境的全部样例符合预期，1 表示存在差异，2 表示识别组件不可用。实机须另测窗口绑定、框选、遮挡、切集和取消。只有唯一匹配并经确认的系统会话才可以取得单次控制权限。局部识别不控制播放器或录音，不参与自动剪接。
+
+智能录音用 48 kHz 双声道 PCM 帧定位，节目时间为毫秒，定时按单调时钟的秒数计算。验收应分开检查程序退出前的最后一次清单提交、恢复后的音频序列、接缝与处理回执。合成样本的整段摘要、真实重播的重叠偏差、低音量和单声道变化的拒绝结果分别记录。
+
 ## 构建
 
 仅制作源码包可在仓库根目录运行 `python -B -X utf8 tools/build.py --out dist`。构建 Windows 三包还需以下条件。
 
 - Windows x64、Python 3.14、用于绘制图标的 Pillow，以及未经改动的[官方 Python 3.14.11 嵌入式包](https://www.python.org/ftp/python/3.14.11/python-3.14.11-embed-amd64.zip)。脚本会核对嵌入式包的 SHA-256。
 - Visual Studio 或 Build Tools 的 Roslyn C# 编译器，以及 .NET Framework 的 Windows Forms、System.Web.Extensions 和压缩库等引用程序集。脚本在 Visual Studio 的 `MSBuild\Current\Bin\Roslyn` 下查找 `csc.exe`。自定义安装位置可将 `MEDIA_TRANSCRIBER_CSC` 设为该编译器的完整路径。终端用户无需安装编译器。
+- Windows 10 或 11 SDK 的 Windows.winmd 与 .NET Framework 4.8 目标包。三包构建同时编译 tools/player.cs 和 tools/clocks.cs，仅将助手程序放入 Windows 运行包。
 
 以下 PowerShell 示例假定嵌入式包位于当前目录，`dist` 为本次构建的独立输出目录。已有同名但内容不同的文件时脚本会停止，请换用新目录。
 
@@ -87,6 +99,8 @@ foreach ($exe in @($setup.file, (Join-Path $root "维护音视频转写助手.ex
 校验通过仅说明文件与包内清单一致。发布者身份、签名、真实安装与卸载仍需分别核验。安装验收应在隔离的 Windows 普通账户下完成，使用含中文和空格的自选目录、测试库和测试配置。核对安装登记、快捷方式、升级修复和重装。维护器应默认选中前六类，资料库仍未选中。测试资料清理时仅使用可丢弃样本，并覆盖取消确认、目录被替换、文件占用和回收站不可用。
 
 ## 代码结构
+
+- `desk/recorder.py` 管理本次授权和录音。分段写入与恢复由 `smart_recorder.py`、`record_store.py` 负责。时间映射与观测在 `programme.py`、`player.py`、`local_clock.py`。接缝核对、版本及独立回执在 `wave_match.py`、`record_edit.py`、`record_delivery.py`。
 
 - `app/video_learning/sources.py` 处理站点地址、身份和下载。增加新站点需实现来源检查及唯一标识，核对成片后交给 `jobs.py`、`media.py`。不要将任意网页传给通用下载器。
 - `tracks.py`、`speakers.py` 处理文字及分人。`desk/identity.py` 负责样本选择与保守比对，`desk/catalog.py` 维护系列和版本。
