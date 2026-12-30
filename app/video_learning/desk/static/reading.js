@@ -1,0 +1,271 @@
+'use strict'
+// Playback lives outside the tab content. Scrolling a long transcript or saving a note
+// never recreates the media element. Keep at most one page of lines in the DOM.
+const pageSize=90
+let offset=0,lastLine=-1,visibleRows=[],progressTick=0
+function saveProgress(keepalive=false) {
+  const player=$('#player')
+  if(!player||!player.dataset.uid||!player.readyState||closing)return
+  return api('position',{uid:player.dataset.uid,at:player.currentTime},keepalive).catch(()=>{})
+}
+window.addEventListener('pagehide',()=>saveProgress(true))
+const baseFields=()=>({uid:detail.id,tid:detail.track,rev:detail.rev})
+function who(sid){
+  const label=detail.labels[sid]
+  return label?.automatic?label.name.replace(/ · 自动$/,''):label?.name||'说话人 '+sid
+}
+function seek(value,play=true) {
+  const player=$('#player')
+  if(!player)return
+  player.currentTime=Math.max(0,Math.min(+value,detail.duration))
+  if(play)return player.play().catch(()=>say('未能播放原件，请尝试制作兼容副本。'))
+}
+handlers.seek=value=>seek(value)
+function bindPlayer(){
+  const el=$('#player')
+  progressTick=0
+  el.onloadedmetadata=()=>{
+    const at=ui.at??detail.position
+    if(at && (ui.at!==null || at<detail.duration-2))el.currentTime=Math.min(at,detail.duration)
+    el.playbackRate=Number($('#speed').value)
+  }
+  el.ontimeupdate=()=>{
+    if(!el.isConnected)return
+    if(ui.pane==='text') followLine(el.currentTime)
+    if(!el.paused && Date.now()-progressTick>10000) {
+      progressTick=Date.now()
+      saveProgress()
+    }
+  }
+  el.onpause=()=>{if(el.isConnected)saveProgress()}
+  el.onerror=()=>{if(el.isConnected)$('#unsupported').hidden=false}
+  $('#speed').onchange=e=>{el.playbackRate=Number(e.target.value);localStorage.setItem('speed',e.target.value)}
+  el.src=fileUrl(detail.id,detail.preview?'preview':'media')
+}
+function playerView() {
+  const video=detail.medium==='video'
+  const tag=video?'video':'audio'
+  return `<div class="player">
+    ${video?'':`<div class="audioart">${coast()}<span class="eyebrow">${icon('audio',18)}音频 · ${time(detail.duration)}</span></div>`}
+    <${tag} controls playsinline preload="metadata" id="player" data-uid="${esc(detail.id)}"></${tag}></div>
+    <div id="unsupported" hidden>${info('浏览器可能不支持当前格式。请先尝试制作兼容副本。')}</div>
+    <div class="between">
+      <select aria-label="播放倍速" id="speed">${[.5,.75,1,1.25,1.5,1.75,2,2.5].map(v=>option(v,v+' ×',localStorage.getItem('speed')||'1')).join('')}</select>
+      <div class="actions">${detail.preview?pill('兼容副本','neutral'):linkBtn('preview','制作兼容副本')}${btn('note','记笔记','notes','tiny pale')}</div>
+    </div>`
+}
+renderers.detail=()=>{
+  const d=detail
+  offset=0;lastLine=-1
+  page.innerHTML=`<div class="between" style="margin-bottom:12px">
+    <div class="row">${tool('return','返回资料库','back')}
+    ${d.series?linkBtn('collection',seriesName(d.series),d.series):linkBtn('editItem','选择系列')}
+    <small class="hide-sm">${d.medium==='audio'?'音频':'视频'} · ${time(d.duration)}</small></div>
+    <div class="actions">${btn('editItem','编辑信息','edit','tiny') }${btn('export','导出','save','tiny primary')}</div></div>
+    <h1 class="head">${esc(d.title)}</h1>
+    <div class="reading"><div class="stack"><section class="sheet">
+      ${playerView()}
+      <div class="actions">
+        ${d.has_audio?btn('local','本机处理','mic','tiny')+btn('online','转写服务','globe','tiny'):''}
+        ${btn('subtitle','导入字幕','upload','tiny')}</div>
+      ${d.url?.startsWith('https://')?`<a class="truncate" target="_blank" rel="noreferrer noopener" href="${esc(d.url)}">打开节目原链接 ↗</a>`:''}
+    </section><section id="participants" class="sheet">${voicesView()}</section></div>
+    <section class="sheet transcript"><div id="reader"></div></section></div>`
+  bindPlayer()
+  reader()
+}
+handlers.return=()=>openView('library',{series:detail.series})
+handlers.preview=async()=>{await api('preview',{uid:detail.id});await queued()}
+handlers.editItem=()=>{
+  const {id:uid,title,series,rev}=detail
+  popup('编辑资料信息',field('标题',`<input id="editTitle" required maxlength="320" value="${esc(title)}">`)+seriesField(series)+
+    field('原始标题',`<span class="muted wrap">${esc(detail.source_name)}</span>`)+
+    (series?info('更换系列后会解除当前稿的自动姓名和人物关联。若有本期声音样本，需要先撤回。'):''),
+    '保存信息',async()=>{
+      const adding=$('#groupSelect').value==='+'
+      const selected=await currentGroup()
+      await api('editItem',{uid,rev:adding?db.rev:rev,series:selected,title:$('#editTitle').value})
+      await updated('资料信息已更新')
+    })
+  bindGroup()
+}
+handlers.export=()=>{
+  const {id:uid,track:tid,title}=detail
+  popup('导出本期',
+    field('文件格式',`<select id="format">${option('md','Markdown · 逐字稿与笔记') }${tid?option('srt','SRT · 带时间和发言人的字幕'):''}</select>`)+
+    info(detail.audit&&!detail.audit.complete?'当前仍是待审稿。请先完成全文审校，或按草稿导出。':'只导出当前一份文字，不含各路候选和审校记录。',true),
+    '下载文件',async()=>{
+      const fmt=$('#format').value
+      const {content}=await api('export',{uid,tid,fmt})
+      const a=document.createElement('a')
+      a.download=(title.replace(/[\\/:*?"<>|]/g,'_').slice(0,105)||'音视频转写助手')+(detail.audit?(detail.audit.complete?'-订正稿':'-待审稿'):'')+'.'+fmt
+      a.href=URL.createObjectURL(new Blob([content],{type:'text/plain;charset=utf-8'}))
+      a.click()
+      setTimeout(()=>URL.revokeObjectURL(a.href),60000)
+    })
+}
+handlers.subtitle=()=>{
+  const input=$('#subtitle'),uid=detail.id
+  input.value=''
+  input.onchange=async e=>{
+    try{
+      const f=e.target.files[0]
+      if(!f || detail.id!==uid)return
+      if(f.size>10000000)throw new Error('字幕文件过大，请选择不超过 10 MB 的字幕')
+      const content=new TextDecoder('utf-8',{fatal:true}).decode(await f.arrayBuffer())
+      const result=await api('importText',{uid,content})
+      ui.pane=result.selected===result.track?'text':'versions'
+      await updated(ui.pane==='text'?'字幕已导入':'新字幕已另存，请选择要阅读的版本')
+    }catch(err){fail(err instanceof TypeError?new Error('请使用 UTF-8 编码的 SRT、WebVTT 或 JSON 字幕'):err)}
+  }
+  input.click()
+}
+handlers.pane=value=>{ui.pane=value;reader()}
+function reader(){
+  const d=detail
+  if(ui.pane==='audit'&&!d.audit)ui.pane='text'
+  $('#reader').innerHTML=tabs('pane',{text:d.audit?.complete?'订正稿':'逐字稿',...(d.audit?{audit:'全文审校'}:{}),notes:'笔记 · '+d.notes.length,versions:'版本 · '+d.versions.length,editions:'成果'},ui.pane)+
+    (ui.pane==='text'?readingControls():ui.pane==='audit'?auditView():`<div class="scroll stack">${ui.pane==='notes'?notesView():ui.pane==='versions'?versionsView():editionsView()}</div>`)
+  if(!$('#find'))return
+  $('#find').oninput=e=>{ui.find=e.target.value;filterRows()}
+  $('#by').onchange=e=>{ui.speaker=e.target.value;filterRows()}
+  filterRows()
+}
+function readingControls(){
+  const d=detail
+  if(!d.track){
+    if(d.versions.length)return empty('history','选择本次使用的底稿','这份资料有多个文字版本。',btn('pane','选择版本','history','primary','versions'))
+    return empty('file','还没有逐字稿','导入带时间的 SRT、WebVTT、JSON 字幕，或选择一种转写方式。',
+      `<div class="actions">${d.has_audio?btn('online','选择服务转写','mic','primary'):''}
+      ${btn('subtitle','导入字幕','upload')}${d.has_audio&&!cfg.local&&!cfg.api?btn('settings','配置模型','settings','','local'):''}</div>`)
+  }
+  const current=d.versions.find(x=>x.track===d.track)
+  const online=current?.source||current?.engine.startsWith('openai')
+  return `${d.audit?auditBanner():online?info('转写时间为音频片段范围，请回听核实。'):''}
+    <div class="readerbar">
+      <label class="search grow">${icon('search',15)}<input id="find" type="search" aria-label="搜索逐字稿" placeholder="搜索原话" value="${esc(ui.find)}"></label>
+      <select id="by" aria-label="筛选说话人">${option('','全部发言',ui.speaker)}
+      ${d.pending?option('?','归属待核 · '+d.pending,ui.speaker):''}
+      ${d.people.map(s=>option(s,who(s),ui.speaker)).join('')}</select>
+      ${tool('follow','回到播放位置','sound')}</div>
+    <div class="between"><small id="lineCount"></small>
+      <label class="check caps"><input type="checkbox" id="follow" ${ui.follow?'checked':''}>跟随播放</label></div>
+    <div class="scroll" id="lines"></div>
+    <div class="between" id="paginate" hidden></div>`
+}
+function filterRows(){
+  const q=ui.find.trim()
+  visibleRows=detail.rows.filter(r=>(!q||includes(r.text,q))&&(!ui.speaker||(ui.speaker==='?'?r.speaker_issue:ui.speaker===r.speaker_id)))
+  offset=0
+  lastLine=-1
+  $('#follow').onchange=e=>{ui.follow=e.target.checked;if(ui.follow)handlers.follow()}
+  rowsPage()
+  if(ui.follow)followLine($('#player').currentTime)
+}
+function highlight(s) {
+  const q=ui.find.trim()
+  if(!q)return esc(s)
+  let pos=0,result='',start
+  const re=new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'igu')
+  for(const m of s.matchAll(re)){
+    start=m.index
+    result+=esc(s.slice(pos,start))+'<mark>'+esc(m[0])+'</mark>'
+    pos=start+m[0].length
+  }
+  return result+esc(s.slice(pos))
+}
+function utterance(r){
+  const sid=r.speaker_id,label=detail.labels[sid]
+  const name=sid?`<button class="role" style="--tone:${tone(label?.person||sid)}" ${attr('label',sid)}>${esc(who(sid))}</button>`:
+    r.speaker_issue?`<button ${attr('correct',r.line)}>${pill(r.speaker_label||'归属待核','wait')}</button>`:''
+  return `<article class="entry" id="line${r.line}">
+    <button class="time" ${attr('seek',r.start)}>${time(r.start)}</button>
+    <div class="grow">${name}${label?.automatic?' '+pill('自动','neutral'):''}
+      <button class="word" ${attr('seek',r.start)}>${highlight(r.text)}</button></div>
+    ${tool('correct','校对第 '+r.line+' 行','edit',r.line)}</article>`
+}
+function rowsPage() {
+  const n=visibleRows.length,cur=Math.floor(offset/pageSize)+1,max=Math.ceil(n/pageSize)
+  $('#lineCount').textContent=n+' 行'+(detail.pending?' · '+detail.pending+' 行归属待核':'')
+  $('#lines').innerHTML=n?visibleRows.slice(offset,offset+pageSize).map(utterance).join(''):empty('search','此范围没有原话','调整筛选或搜索内容。')
+  $('#lines').scrollTop=0
+  $('#paginate').hidden=n<=pageSize
+  if(n>pageSize)$('#paginate').innerHTML=`<div>${cur>1?linkBtn('linesPage','上一页','-1'):''}</div><small>第 ${cur} / ${max} 页</small><div>${cur<max?linkBtn('linesPage','下一页','1'):''}</div>`
+  lastLine=-1
+}
+handlers.linesPage=step=>{
+  offset+=Number(step)*pageSize
+  ui.follow=false
+  $('#follow').checked=false
+  rowsPage()
+}
+function followLine(at){
+  if(!$('#lines'))return
+  let lo=0,hi=visibleRows.length-1,idx=-1
+  while(lo<=hi){
+    const mid=(lo+hi)>>1
+    if(visibleRows[mid].start<=at){idx=mid;lo=mid+1}else hi=mid-1
+  }
+  const row=idx>=0&&at<visibleRows[idx].end?visibleRows[idx]:null
+  if(lastLine===(row?.line||-1))return
+  if(row&&ui.follow&&(idx<offset || idx>=offset+pageSize)){offset=Math.floor(idx/pageSize)*pageSize;rowsPage()}
+  $('#lines .current')?.classList.remove('current')
+  lastLine=row?.line||-1
+  if(!row)return
+  const node=$('#line'+row.line)
+  node?.classList.add('current')
+  if(node && ui.follow){
+    const list=$('#lines'),outer=list.getBoundingClientRect(),inner=node.getBoundingClientRect()
+    if(inner.top<outer.top||inner.bottom>outer.bottom)list.scrollTop+=inner.top-outer.top-outer.height*.27
+  }
+}
+handlers.follow=()=>{
+  ui.follow=true
+  $('#follow').checked=true
+  if(ui.find||ui.speaker){ui.find='';ui.speaker='';reader()}
+  lastLine=-1
+  followLine($('#player').currentTime)
+}
+handlers.correct=id=>{
+  const row=detail.rows.find(r=>r.line===+id)
+  const base=baseFields()
+  $('#player').pause()
+  const audit=detail.audit, needsCheck=audit&&!audit.reviewed.includes(+id)
+  popup('校对第 '+id+' 行',`<div class="actions">${btn('listen',time(row.start)+' – '+time(row.end),'play','tiny',detail.id+','+row.start+','+row.end)}
+    <small>${esc(row.speaker_label)}</small></div><audio id="sample" controls hidden></audio>
+    ${audit?candidateView(row):''}
+    ${field('原话',`<textarea id="after" rows="4" required maxlength="6000">${esc(row.text)}</textarea>`)}
+    ${detail.people.length?field('发言人',`<select id="correctSpeaker">${row.speaker_id?'':option('','保留待核状态')}${detail.people.map(s=>option(s,who(s),row.speaker_id)).join('')}</select>`):''}
+    ${field('校对依据','<input id="basis" required maxlength="320" placeholder="例如，回听后确认是第二位主持人">')}`,needsCheck?'确认本段':'另存校对版',async()=>{
+      await api('correct',{...base,line:+id,confirm:!!needsCheck,before:row.text,after:$('#after').value,
+        sid:$('#correctSpeaker')?.value||'',basis:$('#basis').value})
+      if(ui.speaker==='?')ui.speaker=''
+      await updated(needsCheck?'已确认本段':'校对已另存，可切回旧版')
+    })
+  if(audit)modal.classList.add('wide')
+  if(needsCheck)$('#basis').placeholder='请填写依据，或点选候选后核对'
+}
+function notesView(){
+  return detail.notes.length?detail.notes.slice().sort((a,b)=>a.at-b.at).map(n=>noteCard(n,true)).join(''):
+    empty('notes','记下此刻的想法','笔记会关联当前播放时间。',btn('note','记笔记','plus'))
+}
+function versionsView(){
+  const d=detail
+  if(!d.versions.length) return empty('history','暂无文字版本','转写、导入字幕和每次校对后都会保留相应的版本。')
+  return d.versions.slice().sort((a,b)=>Number(b.track===d.track)-Number(a.track===d.track)).map(v=>
+    `<article class="paper stack tight"><div class="between"><b class="wrap">${esc(v.source||v.engine)} · ${v.lines} 行</b>
+      ${v.track===d.track?pill('使用中'):btn('switch','切换到此版','','tiny',v.track)}</div>
+      <code>${esc(v.track)}${v.parent?' ← '+esc(v.parent):''}</code>
+      <small>${v.pending?v.pending+' 行归属待核 · ':''}${v.latest_in_branch?'分支最新版':'历史版本'}</small></article>`).join('')
+}
+handlers.switch=async tid=>{
+  await api('switch',{uid:detail.id,tid,rev:detail.rev})
+  ui.pane='text';ui.find='';ui.speaker=''
+  await updated('已切换逐字稿')
+}
+function editionsView(){
+  if(!detail.editions.length)return empty('notes','暂无已归档成果','已有的精读稿和思维导图会显示在这里。也可直接导出本期逐字稿与笔记。',btn('export','导出本期','save'))
+  return detail.editions.map(e=>e.error?info(e.error):
+    `<article class="paper stack tight"><div class="between"><strong>${esc(e.model)}</strong>${pill(e.track===detail.track?'基于当前稿':'基于其他版本','neutral')}</div>
+    <p>${esc(e.message)}</p><div class="actions">${['原文','精读','导图'].map((t,i)=>`<a download href="${fileUrl(detail.id,'report-'+e.report+'-'+i)}">${t}</a>`).join('')}</div></article>`).join('')
+}

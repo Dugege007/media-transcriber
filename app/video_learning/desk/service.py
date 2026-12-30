@@ -1,0 +1,299 @@
+"""Use cases shared by the local application and terminal. No personal server imports."""
+from pathlib import Path
+import re
+
+from .. import editions, jobs, media, sources, speakers, tracks
+from ..core import Problem, child, lock, read, require, stamp
+from .catalog import Catalog, series_of
+from .components import Components
+from .online import Online
+from . import reconcile, review, timing
+from .tasks import Tasks
+
+
+def validate(params):
+    count = params.get("speakers")
+    require(count is None or (isinstance(count,int) and not isinstance(count,bool) and 0 <= count <= 100),
+            "发言人数应为自动或 1 到 100")
+    require(params.get("lang","auto") in ("zh","en","ja","auto","ko","es","fr","de"), "请选择可用语言")
+    require(params.get("mode","local") in ("local","only","align"), "处理方式无效")
+
+
+def canonical_link(value):
+    require(isinstance(value, str) and len(value) <= 2048 and
+            (value.startswith("https://") or re.fullmatch(sources.BV, value)),
+            "请输入完整的公开视频链接或 BV 号")
+    item, local = sources.identify(value)
+    require(local is None and "/cheese/" not in item["url"], "课程请在本人有权使用时通过完整成片导入")
+    return item["url"]
+
+
+def export(home, uid, tid, fmt):
+    cat = Catalog(home)
+    folder = jobs.directory(home,uid)
+    _, meta = jobs.source_media(folder, recheck=False)
+    db = cat.load()
+    title = db["episodes"].get(uid, {}).get("title") or meta["title"]
+    body = [f"# {title}", ""]
+    if tid:
+        _, track = tracks.load(folder,tid)
+        rows = tracks.select(track)
+        if fmt == "srt":
+            def clock(t):
+                ms = round(t*1000)
+                return f"{ms//3600000:02}:{ms//60000%60:02}:{ms//1000%60:02},{ms%1000:03}"
+            blocks = []
+            for r in rows:
+                who = r.get("speaker_label", "")
+                blocks.append(f"{r['line']}\n{clock(r['start'])} --> {clock(r['end'])}\n{who} {r['text']}\n")
+            return "\n".join(blocks)
+        body += [f"文字版本 `{tid}`", ""]
+        if track["engine"].startswith("openai-approx") or track.get("online"):
+            body += ["在线转写仅提供片段时间，引用前请回听。", ""]
+        if track.get("online", {}).get("matrix"):
+            status = reconcile.inspect(folder, track)
+            body += ["全文订正稿" if status["complete"] else
+                     f"审校中 · 尚有 {len(rows)-len(status['reviewed'])} 段待核", ""]
+        for r in rows:
+            body.append(f"**[{stamp(r['start'])}]** {r.get('speaker_label','')}　{r['text']}\n")
+    require(fmt == "md", "请选择可用导出格式")
+    notes = sorted((n for n in db["notes"].values() if n["episode"]==uid), key=lambda n:n["at"])
+    if notes:
+        body += ["## 学习笔记", ""]
+        for n in notes:
+            body += [f"**[{stamp(n['at'])}]** {n['body']}", ""]
+    return "\n".join(body)
+
+
+def choose_model(components, name=None):
+    model = components.models().get(name or components.model)
+    require(model, "本期已保留。请先在设置中配置本地转写模型")
+    return Path(model)
+
+
+class Workspace:
+    def __init__(self, home, state, *, inherit=True, background=True):
+        self.home = home.resolve()
+        self.catalog = Catalog(self.home)
+        self.components = Components(state, inherit=inherit)
+        self.online = Online(self.components)
+        self.review = review.Review(self)
+        self.tasks = Tasks(self.catalog.base) if background else None
+
+    def settings(self):
+        cloud = self.online.settings()
+        return {**self.components.inspect(), "api": any(x["provider"] != "review" for x in cloud["profiles"]),
+                "home": str(self.home), "cloud": cloud}
+
+    def prepare(self, source, options, progress):
+        validate(options)
+        sid = series_of(self.catalog.load(), options.get("series",""))
+        progress("正在核验原件")
+        item = jobs.prepare(self.home, source, audio_index=options.get("audio_index",0))
+        uid = item["id"]
+        self.catalog.attach(uid, series=sid)
+        progress("已保存原件", uid)
+        if item["tracks"]:
+            return "已有文字版本，保留现有校订。可在详情选择分人或重新转写"
+        if not item["languages"]:
+            return "已保存无声视频"
+        return self.process(uid,options,progress)
+
+    def process(self, uid, options, progress):
+        validate(options)
+        folder = jobs.directory(self.home,uid)
+        before = self.catalog.detail(uid)
+        tid = before["track"]
+        if tid and not self.catalog.load()["episodes"].get(uid, {}).get("track"):
+            self.catalog.attach(uid,tid)
+        mode = options.get("mode","local")
+        count = options.get("speakers")
+        with lock(folder):
+            info = jobs.status(folder)
+            require(info["languages"], "未找到声音轨道")
+            if not (folder/"audio.json").is_file():
+                from ..core import immutable
+                src, meta = jobs.source_media(folder)
+                sound = media.extract_audio(src, meta, child(folder, "audio.wav"))
+                immutable(child(folder,"audio.json"), dict(sound,media=meta["sha256"]))
+            seg = speakers.diarize(folder,count) if count is not None else None
+            if mode == "only":
+                return "已保存原件和音轨"+(f" · 分出 {seg['count']} 人" if seg else "")
+            if mode == "align":
+                require(tid and seg, "请先选择逐字稿和分人方式")
+                _, base = tracks.load(folder, tid)
+                require(not base.get("labels") or seg["diarization"] == base.get("diarization"),
+                        "当前稿件已有姓名。换分段时请先选择未标注的版本")
+                source_tid = tid
+            else:
+                plan = tracks.conversation_plan(seg, info["duration"])
+                model_name = options.get("model") or self.components.model
+                model = choose_model(self.components, model_name)
+                local = dict(id="local", provider="local", model=model_name,
+                             name="本机 Whisper "+model_name)
+                with timing.measure(progress, local, info["duration"], 1) as advance:
+                    transcript = tracks.transcribe(folder,options.get("lang","auto"),model,
+                                                   diarization=plan, meter=advance)
+                source_tid = transcript["track"]
+            pending = 0
+            if seg:
+                result = speakers.annotate(folder,source_tid,seg["diarization"])
+                source_tid, pending = result["track"], result.get("pending",0)
+        # On retranscription protect the selected version. Only explicit alignment advances it.
+        selected = self.catalog.attach(uid,source_tid,replace=tid if mode == "align" else None)
+        if selected["selected"] != source_tid:
+            return "新稿已另存。原版仍在使用，可从版本列表切换"
+        if seg:
+            d = self.catalog.detail(uid)
+            prefix = f"检出 {seg['count']} 人"
+            if seg["count_mismatch"]:
+                prefix += "，与指定人数不符"
+            if d["series"] and not d["labels"]:
+                progress("比对同系列已确认样本")
+                matched = self.catalog.match(uid,source_tid,d["rev"])
+                n = sum(r["status"]=="auto" for r in matched["matches"].values())
+                prefix += f" · 匹配 {n} 人"
+            return prefix+f" · {pending} 行归属待核"
+        return "本地转写完成"
+
+    def submit_source(self, source, options, cleanup=None):
+        validate(options)
+        series_of(self.catalog.load(),options.get("series",""))
+        if isinstance(source, Path):
+            title = source.name
+        else:
+            source = title = canonical_link(source)
+        return self.tasks.submit(title,lambda update:self.prepare(source,options,update),cleanup=cleanup)
+
+    def links(self, urls, options):
+        require(isinstance(urls, list) and 1 <= len(urls) <= 100, "请每次输入 1 到 100 条链接")
+        canonical = {}
+        for n, value in enumerate(urls, 1):
+            try:
+                canonical[canonical_link(value)] = None
+            except ValueError as exc:
+                reason = str(exc) if isinstance(exc, Problem) else "请核对链接格式"
+                raise Problem(f"第 {n} 条链接无效，整批尚未提交。{reason}") from None
+        tasks = [self.submit_source(url, options)["task"] for url in canonical]
+        return {"tasks": tasks, "duplicates": len(urls) - len(tasks)}
+
+    def local(self, uid, options):
+        validate(options)
+        detail = self.catalog.detail(uid)
+        if options.get("mode") == "align":
+            require(detail["track"] and detail["track"] == options.get("track"), "请先确认底稿")
+        def process(update):
+            if options.get("mode") == "align":
+                require(self.catalog.detail(uid)["track"] == options["track"], "底稿已改变，请重新选择")
+            return self.process(uid,options,update)
+        return self.tasks.submit(detail["title"],process,uid)
+
+    def send(self, uid, ticket, version=None, acknowledge=False):
+        folder = jobs.directory(self.home, uid)
+        info = jobs.status(folder)
+        self.preserve(uid)
+
+        def invoke(update):
+            result = self.online.execute(folder,version,ticket,update,acknowledge)
+            tid = result["track"]
+            selected = self.catalog.attach(uid,tid)
+            if version and selected["selected"] == tid:
+                current = self.catalog.detail(uid)
+                if current["series"] and not current["labels"]:
+                    update("比对同系列已确认样本")
+                    self.catalog.match(uid,tid,current["rev"])
+            if selected["selected"] != tid:
+                return "已另存，保留原有底稿。请在版本中切换到新稿"
+            if result["engine"] == "joint-asr":
+                return "已合成为一份稿件，请打开资料，在全文审校中检查每段"
+            return "转写完成，可在资料中回听"
+        return self.tasks.submit("转写 · "+info["title"],invoke,uid)
+
+    def install(self, groups):
+        def invoke(update):
+            self.components.install(groups,update)
+            return "安装完成，已核对组件"
+        return self.tasks.submit("安装所选组件",invoke)
+
+    def preserve(self, uid):
+        detail = self.catalog.detail(uid)
+        if detail["track"] and not self.catalog.load()["episodes"].get(uid, {}).get("track"):
+            self.catalog.attach(uid,detail["track"])
+
+    def import_text(self, uid, content):
+        folder = jobs.directory(self.home, uid)
+        self.preserve(uid)
+        with lock(folder):
+            result = tracks.register(folder, tracks.parse(content), "subtitle")
+        current = self.catalog.attach(uid,result["track"])
+        return {"track":result["track"], **current}
+
+    def preview(self, uid):
+        folder = jobs.directory(self.home, uid)
+        def invoke(update):
+            with lock(folder):
+                path, info = jobs.source_media(folder)
+                media.preview(path,info,folder)
+            return "兼容播放副本已准备"
+        return self.tasks.submit("制作兼容副本",invoke,uid)
+
+    def detail(self, uid):
+        result = self.catalog.detail(uid)
+        folder = jobs.directory(self.home, uid)
+        result["preview"] = child(folder,"preview.json").exists()
+        result["audit"] = None
+        if result["track"]:
+            _, base = tracks.load(folder, result["track"])
+            audit = reconcile.inspect(folder, base)
+            if audit:
+                result["audit"] = dict(audit, proposal=review.proposal(folder, result["track"]))
+        result["diarizations"] = jobs.status(folder)["diarizations"]
+        entries = []
+        for rid in result["reports"]:
+            try:
+                order = editions.show(folder,rid)
+                entries.append({k:order[k] for k in ("track","report","model","message")})
+            except (ValueError, OSError, KeyError, TypeError):
+                entries.append({"report":rid, "error":"该版本需要核对原始文件"})
+        result["editions"] = entries
+        return result
+
+    def file(self, uid, slot):
+        folder = jobs.directory(self.home,uid)
+        path, info = jobs.source_media(folder,recheck=False)
+        if slot == "media":
+            return path
+        if slot == "voice":
+            return child(folder,"audio.wav")
+        if slot == "preview":
+            preview = child(folder,"preview.m4a" if info.get("video",0) is None else "preview.mp4")
+            require(read(child(folder,"preview.json"))["media"] == info["sha256"], "副本来源不一致")
+            return preview
+        match = re.fullmatch(r"report-([a-f0-9]{16})-([012])",slot)
+        if match:
+            files = editions.show(folder,match[1])["files"]
+            target = Path(files[int(match[2])])
+            require(target.resolve().is_relative_to(folder.resolve()), "成果位置异常")
+            return target
+        raise Problem("未知材料")
+
+    def rpc(self, action, data):
+        c = self.catalog
+        methods = {"list": c.listing, "detail": self.detail, "settings": self.settings,
+                   "newSeries": c.make_series, "series": c.update_series, "editItem": c.edit_item,
+                   "note": c.note, "position": c.position, "match": c.match, "label": c.label,
+                   "manage": c.manage, "switch": c.switch, "correct": c.correct,
+                   "importText": self.import_text, "preview": self.preview, "local": self.local,
+                   "saveProfile": self.online.vault.put, "changeProfile": self.online.change,
+                   "testProfile": self.online.vault.test, "send": self.send, "install": self.install,
+                   "plan": lambda uid,version=None,choices=None,language="auto":
+                       self.online.plan(jobs.directory(self.home,uid),version,choices,language),
+                   "worksheet": self.review.worksheet, "receiveReview": self.review.receive,
+                   "applyReview": self.review.apply, "reviewPlan": self.review.plan,
+                   "sendReview": self.review.send,
+                   "selectModel": self.components.set_model,
+                   "links": self.links, "link": lambda url,options:self.submit_source(url,options),
+                   "export": lambda uid,tid,fmt:{"content":export(self.home,uid,tid,fmt)},
+                   "tasks": self.tasks.list, "cancel": self.tasks.cancel}
+        require(action in methods and isinstance(data,dict), "请求无效")
+        return methods[action](**data)

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light"><title>音视频转写助手 · Media Transcriber</title>
+<link rel="icon" href="/logo.svg"><link rel="stylesheet" href="/ui.css">
+<script defer src="/icons.js"></script><script defer src="/app.js"></script>
+<script defer src="/library.js"></script><script defer src="/setup.js"></script>
+<script defer src="/ingest.js"></script><script defer src="/reading.js"></script>
+<script defer src="/profiles.js"></script>
+<script defer src="/speech.js"></script><script defer src="/review.js"></script>
+</head><body>
+<div id="shell">
+<aside id="side" aria-label="侧栏"></aside>
+<div id="shade" hidden></div>
+<main>
+<header id="top"></header>
+<div id="page" tabindex="-1"><p class="empty">正在打开本机资料库…</p></div>
+</main></div>
+<dialog id="modal" aria-labelledby="modalTitle"></dialog>
+<div id="toast" role="status" hidden></div>
+<div id="drop" hidden>松开文件，选择处理方式</div>
+<input type="file" id="incoming" multiple hidden accept=".mp4,.m4v,.webm,.mkv,.avi,.mov,.ts,.flv,.mpg,.wmv,.mp3,.m4a,.aac,.wav,.m4b,.flac,.aif,.aiff,.opus,.ogg">
+<input type="file" id="subtitle" hidden accept=".srt,.vtt,.json">
+<noscript>请在浏览器中启用本机脚本。</noscript></body></html>

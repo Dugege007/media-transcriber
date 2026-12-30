@@ -1,0 +1,88 @@
+{
+  "ffmpeg": [
+    "FFmpeg 音视频处理",
+    120,
+    {
+      "ffmpeg.zip": [
+        "https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip",
+        "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd"
+      ]
+    }
+  ],
+  "downloader": [
+    "yt-dlp 视频下载",
+    24,
+    {
+      "yt-dlp.exe": [
+        "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp.exe",
+        "4ecf269cf8d492df9a1e5c8b52658a2b531bb18cb7739045229707fa3d8c76b6"
+      ]
+    }
+  ],
+  "whisper": [
+    "Whisper 转写引擎",
+    5,
+    {
+      "whisper-1.8.4.zip": [
+        "https://github.com/ggml-org/whisper.cpp/releases/download/v1.8.4/whisper-bin-x64.zip",
+        "74f973345cb52ef5ba3ec9e7e7af8e48cc8c71722d1528603b80588a11f82e3e"
+      ]
+    }
+  ],
+  "tiny": [
+    "Whisper Tiny · 轻量",
+    78,
+    {
+      "ggml-tiny.bin": [
+        "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin",
+        "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21"
+      ]
+    }
+  ],
+  "base": [
+    "Whisper Base · 均衡",
+    148,
+    {
+      "ggml-base.bin": [
+        "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin",
+        "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe"
+      ]
+    }
+  ],
+  "small": [
+    "Whisper Small · 精细",
+    488,
+    {
+      "ggml-small.bin": [
+        "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin",
+        "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b"
+      ]
+    }
+  ],
+  "speakers": [
+    "Sherpa 分人与声音匹配",
+    87,
+    {
+      "sherpa_onnx-2.0.4-cp314-cp314-win_amd64.whl": [
+        "https://files.pythonhosted.org/packages/f1/4c/fe3f65b1b81153c3d986c2216cb30830baa1a1ba23546282e54937b5f57b/sherpa_onnx-2.0.4-cp314-cp314-win_amd64.whl",
+        "750c9ebaddfb3de27e27dd78385d8a0dea9f8c333f4678e8aa05f959150983f5"
+      ],
+      "sherpa_onnx_core-2.0.4-py3-none-win_amd64.whl": [
+        "https://files.pythonhosted.org/packages/17/1c/c257f40d17c228c627961f7d65fbb2aa4397c7393cb6779b99eeb32f9947/sherpa_onnx_core-2.0.4-py3-none-win_amd64.whl",
+        "c4ae7a06bedc35b52f1278c2dbddd5d33758ae0573a11357bcf87577c8502574"
+      ],
+      "numpy-2.6.0-cp314-cp314-win_amd64.whl": [
+        "https://files.pythonhosted.org/packages/48/1d/aeee1f52708337ff427aefb5b69e9eb32f78c03cae4bfdaa6c3740fe0d0a/numpy-2.6.0-cp314-cp314-win_amd64.whl",
+        "5b527e3b2b601d6c9cd38ff18bdc06c8a78f22d79f2c691044d0e21302c57774"
+      ],
+      "sherpa-onnx-reverb-diarization-v1.tar.bz2": [
+        "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-reverb-diarization-v1.tar.bz2",
+        "615761e980be1688da0ef81618c056134d63aa55ea0a5f1494c47393b9398eab"
+      ],
+      "3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx": [
+        "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx",
+        "f1ee61be04000b50392a63442e5dd9feaea7e81dddd494d3647cf1c3d88a1498"
+      ]
+    }
+  ]
+}

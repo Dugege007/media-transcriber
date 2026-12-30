@@ -1,0 +1,225 @@
+"""One confirmation binds this audio, these services and their outstanding requests."""
+from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
+import math
+from pathlib import Path
+import secrets
+import threading
+import time
+import wave
+
+from .. import core, jobs, speakers, tracks
+from ..core import Problem, child, digest, encoded, immutable, lock, read, require, save
+from .credentials import Vault
+from .providers import Declined, transcribe
+from . import reconcile, timing
+from .tasks import Cancelled
+
+
+def intervals(length, turns):
+    """Approximate time spans only; preserve all audio even when no voices were detected."""
+    boundaries, end, last = [], None, None
+    for t in turns:
+        changed = last and t.get("speaker_id") and last != t["speaker_id"]
+        if end is not None and t["start"] - end >= (0 if changed else .2):
+            boundaries.append(round((end+t["start"])/2, 3))
+        if end is None or t["end"] >= end:
+            last = t.get("speaker_id")
+        end = max(end or 0, t["end"])
+    result = []
+    left = 0
+    for right in [x for x in boundaries if x < length-.5]+[length]:
+        if right-left < .8 and right != length:
+            continue
+        parts = max(1, math.ceil((right-left)/45))
+        for i in range(parts):
+            result.append([round(left+(right-left)*i/parts, 3), round(left+(right-left)*(i+1)/parts, 3)])
+        left = right
+    return result
+
+
+class Tickets:
+    def __init__(self):
+        self.plans = {}
+        self.mutex = threading.RLock()
+
+    def issue(self, data):
+        with self.mutex:
+            clock = time.monotonic()
+            self.plans = {k:v for k,v in self.plans.items() if v[0] > clock}
+            require(len(self.plans) < 128, "待确认计划过多，请稍后再试")
+            token = secrets.token_hex(16)
+            self.plans[token] = (clock+300, data)
+            return token
+
+    def take(self, ticket):
+        with self.mutex:
+            entry = self.plans.pop(ticket, None)
+            require(entry and entry[0] > time.monotonic(), "确认已过期，请重新查看发送范围")
+            return entry[1]
+
+
+def marker_state(directory, index):
+    if child(directory, f"{index}.json").exists():
+        return "done"
+    marker = child(directory, f"{index}.pending")
+    if marker.exists():
+        saved = read(marker)
+        if not saved.get("declined"):
+            return saved.get("request", "unknown")
+    return "new"
+
+
+class Online:
+    def __init__(self, components):
+        self.components = components
+        self.vault = Vault(components.state)
+        self.tickets = Tickets()
+
+    def settings(self):
+        cfg = self.vault.settings()
+        local = []
+        if core.tool("whisper-cli", False):
+            for model in self.components.models():
+                local.append(dict(id="local-"+model, name="本机 Whisper "+model, provider="local",
+                                  model=model, endpoint="", revision=model))
+        first = "local-"+str(self.components.model)
+        local.sort(key=lambda c:c["id"] != first)
+        services = [r for r in cfg["profiles"] if r["provider"] != "review"]
+        services.sort(key=lambda c:c["provider"] != "doubao")
+        services.extend(local)
+        if cfg["default"] not in {c["id"] for c in services}:
+            cfg["default"] = services[0]["id"] if services else ""
+        services.sort(key=lambda c:c["id"] != cfg["default"])
+        cfg["options"] = services
+        return cfg
+
+    def change(self, uid, revision, action):
+        if uid.startswith("local-"):
+            require(action == "default" and uid == "local-"+revision and revision in self.components.models(),
+                    "请核对本机模型")
+        return self.vault.change(uid, revision, action)
+
+    def _spec(self, folder, version, choices, language):
+        cfg = self.settings()
+        options = {s["id"]:s for s in cfg["options"]}
+        if choices is None:
+            require(cfg["default"], "请先在设置中添加转写服务")
+            choices = [options[cfg["default"]]]
+        require(isinstance(choices, list) and 1 <= len(choices) <= 4, "请选择 1 到 4 路转写服务")
+        configs = []
+        for item in choices:
+            row = options.get(item["id"])
+            require(row and row["revision"] == item["revision"], "配置已变更，请重新选择服务")
+            require(row not in configs, "同一服务只能选择一次")
+            configs.append(row)
+        require(language in ("auto","zh","en","fr","es","de","ja","ko"), "请核对本机语言")
+        wav, info = jobs.sound(folder)
+        turns = speakers.load(folder, version)["turns"] if version else []
+        length = info["seconds"]
+        require(length > 0, "音频过短，无法转写")
+        cuts = intervals(length, turns)
+        density = min(1, sum(t["end"]-t["start"] for t in turns)/length) if turns else 1
+        lanes = []
+        for c in configs:
+            local = c["provider"] == "local"
+            if local:
+                identity = [c["id"], language, core.fingerprint(Path(self.components.models()[c["model"]])),
+                            core.fingerprint(Path(core.tool("whisper-cli")))]
+            else:
+                identity = [c[k] for k in ("id", "endpoint", "model", "provider")]
+            job = digest(encoded([identity, info["sha256"], cuts, version]))
+            out = child(folder, "remote-asr", job)
+            states = [] if local else [marker_state(out, i) for i in range(len(cuts))]
+            done = states.count("done")
+            unknown = any(x not in ("new", "done") for x in states)
+            # A v0.1 OpenAI interruption must not become an unannounced paid replay.
+            legacy = False
+            if c["provider"] == "openai" and c["model"] == "gpt-transcribe" and done < len(cuts):
+                old_cuts = intervals(length, [dict(start=t["start"], end=t["end"]) for t in turns])
+                old = digest(encoded(["api.openai.com", c["model"], info["sha256"], old_cuts, version]))
+                legacy = child(folder, "remote-asr", old).is_dir()
+            lanes.append(dict(**c, job=job, done=done, pending=unknown or legacy,
+                              snapshot=digest(encoded(states)), parts=len(cuts), requests=0 if local else len(cuts)-done))
+        return wav, cuts, lanes, density
+
+    def plan(self, folder, version=None, choices=None, language="auto"):
+        _, cuts, lanes, _ = self._spec(folder, version, choices, language)
+        selected = [dict(id=c["id"],revision=c["revision"]) for c in lanes]
+        token = self.tickets.issue((folder.name, version, selected, language, digest(encoded(lanes))))
+        return dict(ticket=token, seconds=cuts[-1][1], parts=len(cuts), lanes=lanes,
+                    native=len(lanes) == 1 and lanes[0]["provider"] == "local",
+                    done=sum(c["done"] for c in lanes), pending=any(c["pending"] for c in lanes),
+                    requests=sum(c["requests"] for c in lanes))
+
+    def _remote(self, folder, wav, cuts, lane, progress, advance):
+        directory = child(folder, "remote-asr", lane["job"])
+        results = []
+        with wave.open(str(wav), "rb") as source:
+            for i, (a, b) in enumerate(cuts):
+                progress("正在处理音频片段")
+                receipt = child(directory, f"{i}.json")
+                marker = child(directory, f"{i}.pending")
+                cached = receipt.exists()
+                if not cached:
+                    source.setpos(round(a*16000))
+                    pcm = BytesIO()
+                    with wave.open(pcm, "wb") as chunk:
+                        chunk.setparams(source.getparams())
+                        chunk.writeframes(source.readframes(round(b*16000)-round(a*16000)))
+                    config = self.vault.resolve(lane)
+                    save(marker, {"request": secrets.token_hex(12)})
+                    try:
+                        value = transcribe(pcm.getvalue(), config)
+                    except Declined:
+                        save(marker, {"declined": True})
+                        raise
+                    except Exception:
+                        raise Problem("在线请求的计费状态待核。已停止，未重发") from None
+                    immutable(receipt, dict(text=value, index=i, job=lane["job"], hash=digest(encoded(value))))
+                item = read(receipt)
+                require(item["job"] == lane["job"] and item["index"] == i and
+                        digest(encoded(item["text"])) == item["hash"], "片段回执不匹配")
+                results.append(item["text"])
+                advance(i+1, b, cuts[min(i+1,len(cuts)-1)][1], cached)
+        return results
+
+    def execute(self, folder, version, ticket, progress, acknowledge=False):
+        uid, seg, choices, language, signature = self.tickets.take(ticket)
+        require((uid,seg) == (folder.name,version), "资料或分段已变更，请重新确认")
+        with lock(folder):
+            wav, cuts, lanes, density = self._spec(folder, version, choices, language)
+            require(digest(encoded(lanes)) == signature, "配置或回执已变更，请重新确认发送范围")
+            require(acknowledge is True or not any(c["pending"] for c in lanes),
+                    "此前可能已经计费，请核对后手动授权")
+            def run(lane):
+                token = core.progress.set(progress)
+                try:
+                    with timing.measure(progress, lane, cuts[-1][1], len(cuts), density) as advance:
+                        progress("正在转写 · "+lane["name"])
+                        if lane["provider"] == "local":
+                            model = Path(self.components.models()[lane["model"]])
+                            if len(lanes) == 1:
+                                native = tracks.transcribe(folder, language, model, diarization=version, meter=advance)
+                                return speakers.annotate(folder, native["track"], version) if version else native
+                            return tracks.transcribe(folder, language, model, slices=cuts, meter=advance)
+                        return self._remote(folder, wav, cuts, lane, progress, advance)
+                finally:
+                    core.progress.reset(token)
+
+            results, failures = [], []
+            with ThreadPoolExecutor(max_workers=len(lanes)) as pool:
+                futures = [pool.submit(run, c) for c in lanes]
+                for lane, future in zip(lanes, futures):
+                    try:
+                        results.append(future.result())
+                    except Cancelled:
+                        raise
+                    except Exception as exc:
+                        reason = str(exc) if isinstance(exc, Problem) else "执行失败，请检查服务和组件"
+                        failures.append(lane["name"]+" · "+reason)
+            require(not failures, "。".join(failures)+"。已完成分段保留，重新选择服务可继续")
+            progress("核对整期覆盖范围")
+            if len(lanes) == 1 and lanes[0]["provider"] == "local":
+                return results[0]
+            return reconcile.draft(folder, cuts, lanes, results, version)
