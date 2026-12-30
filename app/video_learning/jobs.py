@@ -9,10 +9,25 @@ from uuid import uuid4
 
 from . import media, sources
 from .core import child, fingerprint, immutable, lock, number, read, require
+from .desk import storage_dir
 
 
 def home():
-    return Path(os.getenv("VIDEO_LEARNING_HOME") or Path.home() / "Documents" / "视频学习").resolve()
+    configured = os.getenv("VIDEO_LEARNING_HOME")
+    if configured:
+        return Path(configured).resolve()
+
+    documents = Path.home() / "Documents"
+    current = documents / "音视频转写"
+    previous = documents / "视频学习"
+    # Do not adopt an unrelated folder or split an existing library on upgrade.
+    if not current.exists() and previous.is_dir():
+        if (storage_dir(previous) / "catalog.json").is_file() or any(
+            re.fullmatch(r"[0-9a-f]{24}", path.parent.name) and path.is_file()
+            for path in (previous / "items").glob("*/source.json")
+        ):
+            return previous.resolve()
+    return current.resolve()
 
 
 def directory(root, uid):

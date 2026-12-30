@@ -2,6 +2,7 @@
 import http.client
 import json
 import os
+from pathlib import Path
 import threading
 from unittest.mock import patch
 import wave
@@ -11,6 +12,49 @@ from video_learning.desk import bridge, components, credentials, online, provide
 
 
 class Storage(Sandbox):
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch.object(Path, "home", return_value=self.root))
+        self.enterContext(patch.dict(os.environ, VIDEO_LEARNING_HOME=""))
+        self.current = self.root / "Documents" / "音视频转写"
+        self.previous = self.root / "Documents" / "视频学习"
+
+    def test_default_library_and_explicit_overrides(self):
+        import studio
+
+        self.assertEqual(jobs.home(), self.current)
+        studio.execute(studio.parser().parse_args(["list"]))
+        self.assertFalse(self.current.exists())
+        os.environ["VIDEO_LEARNING_HOME"] = str(self.library)
+        self.assertEqual(jobs.home(), self.library)
+        selected = self.root / "手动指定"
+        args = studio.parser().parse_args(["--home", str(selected), "config"])
+        config = studio.execute(args)["mcpServers"]["media-transcriber"]["args"]
+        self.assertEqual(config[config.index("--home")+1], str(selected))
+        self.assertFalse(self.library.exists())
+
+    def test_old_library_is_recognized_without_moving_or_merging(self):
+        from video_learning.desk.catalog import Catalog
+
+        self.previous.mkdir(parents=True)
+        self.assertEqual(jobs.home(), self.current)
+        (self.previous / ".tingyu").mkdir()
+        series = Catalog(self.previous).make_series("已有系列")["series"]
+        self.assertEqual(jobs.home(), self.previous)
+        self.assertIn(series, Catalog(jobs.home()).listing()["series"])
+        self.assertFalse(self.current.exists())
+        self.current.mkdir()
+        self.assertEqual(jobs.home(), self.current)
+        self.assertNotIn(series, Catalog(jobs.home()).listing()["series"])
+        self.assertIn(series, Catalog(self.previous).listing()["series"])
+
+    def test_legacy_items_before_first_catalog_write(self):
+        core.save(self.previous / "items" / "other" / "source.json", {})
+        self.assertEqual(jobs.home(), self.current)
+        uid = "a" * 24
+        core.save(jobs.directory(self.previous, uid) / "source.json", {"id":uid})
+        self.assertEqual(jobs.home(), self.previous)
+
     def test_new_and_existing_libraries_keep_separate_indexes(self):
         from video_learning.desk.catalog import Catalog
 
@@ -33,7 +77,6 @@ class Storage(Sandbox):
         self.assertIn(uid, Catalog(self.library).listing()["series"])
 
     def test_default_profile_and_explicit_override(self):
-        from pathlib import Path
         import studio
 
         def profile(*args):
@@ -41,14 +84,13 @@ class Storage(Sandbox):
             config = studio.execute(parsed)["mcpServers"]["media-transcriber"]["args"]
             return Path(config[config.index("--state")+1])
 
-        with patch.object(Path, "home", return_value=self.root):
-            self.assertEqual(profile(), self.root / ".media-transcriber")
-            legacy = self.root / ".tingyu"
-            legacy.mkdir()
-            self.assertEqual(profile(), legacy)
-            custom = self.root / "指定位置"
-            self.assertEqual(profile("--state",str(custom)), custom)
-            self.assertFalse((self.root / ".media-transcriber").exists())
+        self.assertEqual(profile(), self.root / ".media-transcriber")
+        legacy = self.root / ".tingyu"
+        legacy.mkdir()
+        self.assertEqual(profile(), legacy)
+        custom = self.root / "指定位置"
+        self.assertEqual(profile("--state",str(custom)), custom)
+        self.assertFalse((self.root / ".media-transcriber").exists())
 
 
 class DeskFixture(Sandbox):

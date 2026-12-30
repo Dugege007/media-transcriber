@@ -19,7 +19,7 @@ VERSION = read(SCRIPTS/"video_learning"/"desk"/"version.json")["version"]
 
 def parser():
     p = argparse.ArgumentParser(description="音视频转写助手 · Media Transcriber")
-    p.add_argument("--home",type=Path,default=jobs.home(),help="资料库位置")
+    p.add_argument("--home",type=Path,help="资料库位置")
     p.add_argument("--state",type=Path,help="本机组件与配置位置")
     p.add_argument("--isolated",action="store_true",help="只使用本应用安装的音视频程序和模型")
     sub = p.add_subparsers(dest="action")
@@ -57,7 +57,7 @@ def client(a):
 
 
 def execute(a):
-    a.home = a.home.expanduser().resolve()
+    a.home = a.home.expanduser().resolve() if a.home else jobs.home()
     a.state = a.state.expanduser().resolve() if a.state else storage_dir(Path.home().resolve())
     if a.action == "mcp":
         return bridge.loop(Catalog(a.home),VERSION,a.allow_notes)
