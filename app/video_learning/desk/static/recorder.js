@@ -49,7 +49,7 @@ const recorder = (() => {
     }
     if(!shown())return
     if(live(result)){
-      if(changed||!$('#recLive')||result.state!==previous.state)monitor()
+      if(changed||!$('#recLive')||result.state!==previous.state||result.tracking!==previous.tracking)monitor()
       updateLive()
     }else if(ended(result)&&(changed||live(previous)))report()
   }
@@ -77,6 +77,7 @@ const recorder = (() => {
   handlers.recQueue=async()=>{shutdownModal();await queued()}
   handlers.recSources=async()=>{
     const select=$('#recTarget'), start=$('#accept'), previous=select.value
+    select.onchange?.()
     $('#message').hidden=true
     select.disabled=start.disabled=true
     select.innerHTML=option('','正在查找应用…')
@@ -179,6 +180,7 @@ const recorder = (() => {
     const signal=$('#recSignal')
     signal.className='notice'+(offline||current.message||(!heard&&elapsed>=5)?'':' green')
     const message=offline?'状态更新中断，录音可能仍在继续。正在重新连接…':stopping?'正在保存录音…':
+      current.locating?'采集已就绪，正在核对回退位置，请等待…':
       current.message||(heard?'已收到应用声音。':current.smart&&state==='recording'?'采集已就绪，可以播放。正在等待应用声音。':
         elapsed>=5?'尚未检测到声音。请确认应用正在播放，或停止后重新选择应用。':'正在等待应用声音…')
     if(signal.textContent!==message)signal.textContent=message

@@ -10,7 +10,7 @@ import sys
 import threading
 import time
 
-from ..core import Problem, require
+from ..core import require
 from . import programme
 
 ISSUES = {
@@ -115,3 +115,141 @@ class Player:
             except subprocess.TimeoutExpired:
                 self.proc.kill()
                 self.proc.wait(timeout=2)
+
+
+class Timeline:
+    """Detect actual observations, not interpolation ticks, before permitting transitions."""
+
+    def __init__(self):
+        self.last = None
+        self.end_count = 0
+        self.moved = None
+
+    def observe(self, clock, now):
+        old = self.last
+        state, pos, total = clock["state"], clock["position"], clock["duration"]
+        if old and old["duration"] != total:
+            return "changed"
+        if not old or pos != old["position"] or state != old["state"]:
+            self.moved = now
+        stalled = state == "playing" and now - self.moved > 3
+        if (clock["stale"] or stalled or pos is None or clock["updated"] is None
+                or state not in ("playing", "paused", "stopped")
+                or (old and clock["updated"] < old["updated"])):
+            self.end_count = 0
+            return "stale"
+        self.last = clock
+        if state == "stopped":
+            if total and 0 <= total - pos <= 2000 and self.end_count >= 2 and old and (
+                    old["state"] == "playing" and pos >= old["position"] and
+                    clock["updated"] >= old["updated"]):
+                return "ended"
+            self.end_count = 0
+            return "stopped"
+        if state == "paused":
+            self.end_count = 0
+            return "pause" if not old or old["state"] != state else "hold"
+        if not old or old["state"] != state:
+            self.end_count = 0
+            return "initial" if not old else "resume"
+        if old["rate"] != clock["rate"]:
+            self.end_count = 0
+            return "rate"
+        if pos != old["position"]:
+            expected = (clock["updated"] - old["updated"]) * (clock["rate"] or 0)
+            if (pos < old["position"] or clock["updated"] <= old["updated"]
+                    or abs(pos - old["position"] - expected) > 2000):
+                self.end_count = 0
+                return "jump"
+            near = total and 0 <= total - pos <= 2000 and clock["rate"]
+            self.end_count = self.end_count + 1 if near else 0
+        return "playing"
+
+
+class Watch:
+    """A single confirmed binding. Device readiness precedes the first transport action."""
+
+    def __init__(self, source, initial, *, follow=False, finish=False, rewind=None):
+        self.source = source
+        self.initial = initial
+        self.follow, self.finish, self.rewind = follow, finish, rewind
+        self.cancel = threading.Event()
+        self.thread = None
+        self.timeline = Timeline()
+        self.used = False
+
+    def _locate(self, signal, notify):
+        if self.used or signal.is_set() or self.cancel.is_set():
+            return False
+        self.used = True
+        row = self.source.observe()
+        c = row["clock"]
+        if (signal.is_set() or self.cancel.is_set() or row.get("error") or c["stale"] or
+                c["state"] != "paused" or not row["controls"]["seek"] or not row["controls"]["play"]
+                or not row["minimum"] <= self.rewind <= row["maximum"] or not c["duration"]
+                or self.rewind >= c["duration"]):
+            return False
+        if self.source.exchange("seek", position=self.rewind).get("accepted") is not True:
+            return False
+        # A successful request does not prove that the player moved.
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline and not self.cancel.wait(.12) and not signal.is_set():
+            row = self.source.observe()
+            c = row["clock"]
+            if row.get("error") or c["state"] != "paused":
+                return False
+            if (not c["stale"] and c["position"] is not None and
+                    abs(c["position"] - self.rewind) <= 500 and row["controls"]["play"]):
+                # Enqueue the boundary before the first word can be emitted.
+                notify("located", c)
+                if signal.is_set() or self.cancel.is_set():
+                    return False
+                if self.source.exchange("play").get("accepted") is not True:
+                    return False
+                # Do not retry a button press that may have succeeded.
+                for _ in range(8):
+                    if self.cancel.wait(.12) or signal.is_set():
+                        return False
+                    after = self.source.observe()
+                    if after.get("error"):
+                        return False
+                    current = after["clock"]
+                    if current["state"] == "playing":
+                        return (not current["stale"] and current["position"] is not None and
+                                abs(current["position"] - self.rewind) <= 2000)
+                return False
+        return False
+
+    def _watch(self, signal, notify):
+        try:
+            if self.rewind is not None and not self._locate(signal, notify):
+                if not signal.is_set() and not self.cancel.is_set():
+                    notify("link_failed")
+                return
+            while not self.cancel.is_set() and not signal.is_set():
+                row = self.source.observe()
+                if self.cancel.is_set() or signal.is_set():
+                    return
+                if row.get("error"):
+                    notify("lost", row["error"])
+                    return
+                event = self.timeline.observe(row["clock"], time.monotonic())
+                notify("observe", (event, row))
+                if event == "changed" or self.cancel.wait(.65):
+                    return
+        except Exception:
+            notify("lost", "unavailable")
+        finally:
+            self.source.close()
+
+    def start(self, signal, notify):
+        self.thread = threading.Thread(target=self._watch, args=(signal, notify),
+                                       daemon=True, name="programme-monitor")
+        self.thread.start()
+
+    def close(self):
+        self.cancel.set()
+        if self.thread:
+            self.thread.join(timeout=5)
+        else:
+            self.source.close()

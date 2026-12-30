@@ -225,14 +225,41 @@ class Recorder:
 
     def _start_smart(self, target, options, limit, title, values):
         require(isinstance(values, dict) and set(values) <= {
-            "position", "rate", "duration", "record", "revision", "confirmed", "request"},
+            "position", "rate", "duration", "record", "revision", "confirmed", "request",
+            "binding", "follow", "finish", "replay"},
             "请核对智能录音参数")
         point = programme.anchor(values.get("position"), values.get("rate"), values.get("duration"))
         request = record_store.checked(values.get("request"))
         store = self.store
         held = ExitStack()
         held.enter_context(store.writer())
+        monitor = None
         try:
+            require(all(type(values.get(k, False)) is bool for k in ("follow", "finish", "replay")),
+                    "请核对联动选项")
+            linked = any(values.get(k) for k in ("follow", "finish", "replay"))
+            if values.get("binding"):
+                pending = self.pending_player
+                require(pending and pending[:2] == (values["binding"], target), "播放器授权已失效，请重新探测")
+                _, _, source, timer = pending
+                self.pending_player = None
+                timer.cancel()
+                monitor = player.Watch(source, None, follow=values.get("follow", False),
+                                       finish=values.get("finish", False))
+                row = source.observe()
+                require(not row.get("error"), row.get("message") or "请重新核对播放器")
+                clock = row["clock"]
+                require(clock["position"] is not None and not clock["stale"], "进度已过期，请重新校准")
+                monitor.initial = row
+                if values.get("replay"):
+                    require(values.get("record") and values.get("confirmed") is True and
+                            point["position"] is not None, "仅支持已确认的补录定位")
+                    monitor.rewind = point["position"]
+                else:
+                    point["position"] = clock["position"]
+                point = programme.anchor(point["position"], clock["rate"], clock["duration"])
+            else:
+                require(not linked, "请先确认播放会话")
             record_store.space(self.app.home, (limit or MAX_SECONDS) * RATE * FRAME)
             if values.get("record") is not None:
                 require(values.get("confirmed") is True and type(values.get("revision")) is int,
@@ -254,7 +281,7 @@ class Recorder:
             self._release_probe()
             self.signal = threading.Event()
             self.started = None
-            self.smart = smart_recorder.Capture(self, store, doc, session, point)
+            self.smart = smart_recorder.Capture(self, store, doc, session, point, monitor)
             self.info = dict(state="starting", id=session["id"], label=self.offered[target], smart=True,
                              record=doc["id"], title=doc["title"], elapsed=0, limit=limit, level=0,
                              heard=False, path="", message="", task="", generation=0, saved=0)
@@ -262,6 +289,8 @@ class Recorder:
                                       name="smart-recorder", daemon=True)
             worker.start()
         except Exception:
+            if monitor:
+                monitor.close()
             held.close()
             if self.info["state"] == "starting":
                 self.info = {"state": "idle"}

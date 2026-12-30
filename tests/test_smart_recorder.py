@@ -150,7 +150,7 @@ class Document(Sandbox):
             self.store.import_original(token, store.key(), 0, 1, 1000)
 
 
-class Smart(Sandbox):
+class Device(Sandbox):
     def setUp(self):
         super().setUp()
         self.enterContext(patch.dict(os.environ))
@@ -193,6 +193,8 @@ class Smart(Sandbox):
         view = self.rec.status()
         return self.rec.control(view["id"], op, view["generation"], store.key(), **opts)
 
+
+class Smart(Device):
     def test_pause_reopen_and_out_of_order_commands(self):
         s = self.start(duration=80000)
         self.receive(PCM * 10)
