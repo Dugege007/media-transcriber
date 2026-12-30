@@ -63,8 +63,15 @@ class Tasks:
             if origin is not None:
                 require(isinstance(origin,str) and re.fullmatch("[a-f0-9]{64}",origin), "来源标识格式不符")
                 task["origin"] = origin
-            self.history.insert(0, task)
-            self.save()
+            previous = self.history
+            self.history = [task, *previous]
+            try:
+                self.save()
+            except Exception:
+                # A failed enqueue (e.g. full disk after a long recording)
+                # must not leave an unserviceable job blocking shutdown.
+                self.history = previous
+                raise
             self.queue.put((task, func, cleanup))
             return {"task": task["id"]}
 

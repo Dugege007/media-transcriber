@@ -19,9 +19,11 @@ from urllib.parse import unquote, urlsplit
 from .. import media
 from ..core import Problem, child, digest, encoded, lock, read, require, save
 from . import connections, storage_dir
+from .recorder import Recorder
 
 STATIC = Path(__file__).with_name("static")
 FILES = {"": "index.html", "ui.css": "ui.css", "app.js": "app.js", "logo.svg": "logo.svg",
+         "recorder.js": "recorder.js", "recorder.css": "recorder.css",
          "icons.js": "icons.js", "library.js": "library.js", "setup.js": "setup.js",
          "ingest.js": "ingest.js", "reading.js": "reading.js", "profiles.js": "profiles.js",
          "speech.js": "speech.js", "review.js": "review.js","connections.js":"connections.js",
@@ -136,6 +138,8 @@ class Handler(BaseHTTPRequestHandler):
             m = re.fullmatch(r"/files/([a-f0-9]{48})/([a-f0-9]{24})/([a-z0-9-]+)",path)
             if m and secrets.compare_digest(m[1],self.server.media_key):
                 self.server.touch()
+                if m[3] == "recording":
+                    return self.stream(self.server.recorder.playback(m[2]))
                 return self.stream(self.server.app.file(m[2],m[3]))
         except (BrokenPipeError, ConnectionError):
             return
@@ -202,7 +206,12 @@ class Handler(BaseHTTPRequestHandler):
                         0 < length <= 10_000_000, "请求格式有误或文本超过 10 MB")
                 request = json.loads(self.rfile.read(length))
                 op = request["action"]
-                if op == "boot":
+                if op in ("recordSources", "recordStart", "recordStatus", "recordStop"):
+                    recorder = self.server.recorder
+                    actions = {"recordSources": recorder.sources, "recordStart": recorder.start,
+                               "recordStatus": recorder.status, "recordStop": recorder.stop}
+                    result = actions[op](**request.get("data", {}))
+                elif op == "boot":
                     result = {"media":self.server.media_key, "version":self.server.release,
                               "platform":self.server.platform}
                 elif op in ("connections","newConnection","getConnection","testConnection",
@@ -216,6 +225,7 @@ class Handler(BaseHTTPRequestHandler):
                     result = actions[op](**request.get("data",{}))
                 elif op == "exit":
                     with self.server.lifecycle:
+                        require(not self.server.recorder.busy(), "请先停止内录并等待保存")
                         require(self.server.inflight == 1 and not self.server.app.tasks.busy(),
                                 "请先等待当前操作完成或停止任务")
                         self.server.stopping = True
@@ -240,6 +250,7 @@ class LocalServer(ThreadingHTTPServer):
 
     def __init__(self, app, release, platform):
         self.app, self.release, self.platform = app, release, platform
+        self.recorder = Recorder(app)
         self.token = secrets.token_hex(32)
         self.media_key = secrets.token_hex(24)
         self.signature = hashlib.sha256(self.token.encode()).hexdigest()
@@ -262,7 +273,8 @@ class LocalServer(ThreadingHTTPServer):
         while not self.stop.is_set():
             self.handle_request()
             with self.lifecycle:
-                if not self.inflight and time.monotonic()-self.touched > 1800 and not self.app.tasks.busy():
+                if (not self.inflight and time.monotonic()-self.touched > 1800
+                        and not self.recorder.busy() and not self.app.tasks.busy()):
                     self.stopping = True
                     break
 

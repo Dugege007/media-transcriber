@@ -37,6 +37,10 @@ python -B -X utf8 tools/smoke.py
 
 测试使用临时目录、合成素材和模拟服务。媒体集成测试需要 FFmpeg 与 FFprobe，可将它们加入 PATH，或设置 `VIDEO_LEARNING_TOOLS` 指向包含两个程序的目录。缺少工具时对应测试会跳过。
 
+### 内录验证
+
+系统内录只通过带会话授权的工作台提供。默认测试使用合成 PCM 帧。在有播放设备的 Windows 11 上，可设置 `$env:MT_TEST_AUDIO_DEVICE='1'` 后运行上述测试，额外播放数秒低音量测试音，分别采集发声和静音测试进程。不会打开麦克风。
+
 ## 构建
 
 仅制作源码包可在仓库根目录运行 `python -B -X utf8 tools/build.py --out dist`。构建 Windows 三包还需以下条件。

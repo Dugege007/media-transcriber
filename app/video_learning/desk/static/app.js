@@ -139,7 +139,7 @@ function drawSide() {
 function topbar() {
   header.innerHTML=`${tool('menu','菜单','menu','','mobile')}
     <label class="search">${icon('search',17)}<input type="search" id="search" aria-label="搜索资料库" placeholder="搜索标题、系列、人物或笔记" value="${esc(ui.query)}"><kbd>Ctrl K</kbd></label>
-    <div class="actions">${tool('guide','使用指南','help','','hide-sm')}${btn('import','导入','plus','primary') }${tool('exit','退出工作台','off')}</div>`
+    <div class="actions">${tool('guide','使用指南','help','','hide-sm')}${recorderButton()}${btn('import','导入','plus','primary') }${tool('exit','退出工作台','off')}</div>`
   $('#search').oninput=e=>{
     const q=e.target.value
     if(ui.view!=='library'||ui.series) {
@@ -242,6 +242,7 @@ async function start() {
   sessionStorage.setItem('access',token)
   await reload()
   await openView(history.state?.view||'library',history.state?.options||{},'replace')
+  watchRecorder()
   schedule(tasks.some(active)?800:9000)
 }
 window.addEventListener('DOMContentLoaded',()=>start().catch(err=>{
