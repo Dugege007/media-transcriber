@@ -10,7 +10,7 @@ import time
 import wave
 
 from ..core import Problem, child, require
-from . import recording_notes, wasapi
+from . import player, recording_notes, wasapi
 from .catalog import series_of
 from .service import validate
 
@@ -76,6 +76,39 @@ class Recorder:
         self.lock = threading.RLock()
         self.info = {"state": "idle"}
         self.offered = {}
+        self.pending_player = None
+
+    def probe(self, target):
+        """Only query a process offered by the local picker. No transport commands."""
+        with self.lock:
+            require(not self.busy() and isinstance(target, str) and target in self.offered, "请重新选择播放应用")
+            self._release_probe()
+        source = player.Player(target)
+        try:
+            result = source.observe()
+            if result.get("error"):
+                return result
+            with self.lock:
+                require(not self.busy() and target in self.offered, "请重新选择播放应用")
+                self._release_probe()
+                token = secrets.token_hex(12)
+                timer = threading.Timer(90, self._release_probe, (token,))
+                timer.daemon = True
+                self.pending_player = (token, target, source, timer)
+                timer.start()
+                source = None
+                return dict(result, binding=token)
+        finally:
+            if source:
+                source.close()
+
+    def _release_probe(self, token=None):
+        with self.lock:
+            if self.pending_player and (token is None or self.pending_player[0] == token):
+                _, _, source, timer = self.pending_player
+                self.pending_player = None
+                timer.cancel()
+                source.close()
 
     def sources(self):
         targets = wasapi.targets()

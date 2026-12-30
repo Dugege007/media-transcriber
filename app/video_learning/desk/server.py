@@ -206,10 +206,11 @@ class Handler(BaseHTTPRequestHandler):
                         0 < length <= 10_000_000, "请求格式有误或文本超过 10 MB")
                 request = json.loads(self.rfile.read(length))
                 op = request["action"]
-                if op in ("recordSources", "recordStart", "recordStatus", "recordStop"):
+                if op in ("recordSources", "recordStart", "recordStatus", "recordStop", "recordProbe"):
                     recorder = self.server.recorder
                     actions = {"recordSources": recorder.sources, "recordStart": recorder.start,
-                               "recordStatus": recorder.status, "recordStop": recorder.stop}
+                               "recordStatus": recorder.status, "recordStop": recorder.stop,
+                               "recordProbe": recorder.probe}
                     result = actions[op](**request.get("data", {}))
                 elif op == "boot":
                     result = {"media":self.server.media_key, "version":self.server.release,
@@ -247,6 +248,10 @@ class Handler(BaseHTTPRequestHandler):
 class LocalServer(ThreadingHTTPServer):
     allow_reuse_address = False
     daemon_threads = True
+
+    def server_close(self):
+        self.recorder._release_probe()
+        super().server_close()
 
     def __init__(self, app, release, platform):
         self.app, self.release, self.platform = app, release, platform

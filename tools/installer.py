@@ -8,7 +8,7 @@ import tempfile
 from zipfile import ZipFile
 
 
-def _compile(icon, payload=None):
+def compiler_path():
     # Prefer Roslyn so rebuilding the manager inside the ZIP is deterministic.
     compiler = os.environ.get("MEDIA_TRANSCRIBER_CSC")
     if not compiler:
@@ -20,6 +20,11 @@ def _compile(icon, payload=None):
                 break
     if not compiler:
         raise RuntimeError("需要 Visual Studio Build Tools 的 Roslyn csc.exe，可通过 MEDIA_TRANSCRIBER_CSC 指定")
+    return compiler
+
+
+def _compile(icon, payload=None):
+    compiler = compiler_path()
     with tempfile.TemporaryDirectory() as temp:
         out = Path(temp)
         (out / "icon.ico").write_bytes(icon)

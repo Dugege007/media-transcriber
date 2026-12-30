@@ -25,9 +25,9 @@ DOCS = ("README.md", "CHANGELOG.md", "docs/guide.md", "docs/development.md",
 TESTS = ("support.py", "test_assessment.py", "test_batch.py", "test_components.py","test_connections.py",
          "test_maintenance.py", "test_updates.py", "test_media.py", "test_studio_desk.py", "test_studio_profiles.py",
          "test_studio_release.py", "test_studio_speech.py", "test_video_learning_windows.py")
-DESK += ["recorder", "recording_notes", "wasapi"]
+DESK += ["recorder", "recording_notes", "wasapi", "programme", "player"]
 STATIC += ["recorder.js", "recorder.css"]
-TESTS += ("test_recorder.py", "test_recording_notes.py", "test_wasapi.py")
+TESTS += ("test_recorder.py", "test_recording_notes.py", "test_wasapi.py", "test_programme.py")
 VERSION = json.loads((APP / "video_learning/desk/version.json").read_text(encoding="utf-8"))["version"]
 PREFIX = "media-transcriber-" + VERSION
 
@@ -144,17 +144,21 @@ def build(out, runtime_file=None, commit=None):
     base=sources()
     source=base.copy()
     source.update({p:source_file(ROOT/p,ROOT) for p in
-                   ("tools/build.py","tools/smoke.py","tools/installer.py","tools/installer.cs")})
+                   ("tools/build.py","tools/smoke.py","tools/installer.py","tools/installer.cs",
+                    "tools/player.py","tools/player.cs")})
     source.update({"tests/"+f: source_file(ROOT/"tests"/f, ROOT) for f in TESTS})
     results=[archive(out,PREFIX+"-源码",source)]
     if runtime_file:
         embedded=runtime(runtime_file)
         if __package__:
             from .installer import build_manager, build_installer
+            from .player import build_player
         else:
             from installer import build_manager, build_installer
+            from player import build_player
         ico=icon()
         portable={**base,**embedded,"media-transcriber.ico":ico,
+                  "app/video_learning/desk/player.exe":build_player(),
                   "维护音视频转写助手.exe":build_manager(ico),
                   "打开音视频转写助手.cmd":launcher("studio.py"," --isolated open"),
                   "创建桌面快捷方式.cmd":launcher("shortcut.py")}
