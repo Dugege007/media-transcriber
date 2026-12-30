@@ -5,7 +5,7 @@ import threading
 import time
 
 from ..core import Problem, require
-from . import programme, wasapi
+from . import local_clock, programme, wasapi
 from .record_store import FRAME, RATE, Pieces, stamp
 
 HARD_LIMIT = 18000
@@ -34,6 +34,7 @@ class Capture:
         self.following = False
         self.observation = player.initial["clock"] if player else None
         self.last_observed = None
+        self.reader = self.visual = self.visual_time = None
 
     def elapsed(self, now):
         return self.accumulated + (max(0, now - self.active) if self.active is not None else 0)
@@ -54,23 +55,33 @@ class Capture:
             stale = self.last_observed is None or now - self.last_observed > 3 or clock["stale"]
             if self.paused or stale:
                 clock = dict(clock, eta=None, finish=None, stale=stale)
-        return dict(elapsed=elapsed, saved=saved / RATE, clock=clock, point=point,
+        visual = self.visual
+        if visual and visual["clock"] and now-self.visual_time > 3:
+            visual = dict(state="reading", clock=None)
+        return dict(elapsed=elapsed, saved=saved / RATE, clock=clock, point=point, visual=visual,
                     tracking=self.tracking, following=self.following, locating=self.waiting,
                     generation=self.generation, hardRemaining=max(0, HARD_LIMIT - (now - self.started))
                     if self.started is not None else HARD_LIMIT)
 
-    def command(self, op, generation, request, position=None, rate=None, duration=None):
-        require(op in ("pause", "resume", "calibrate", "detach"), "录音操作无效")
+    def command(self, op, generation, request, position=None, rate=None, duration=None,
+                layout=None, confirmed=False):
+        require(op in ("pause", "resume", "calibrate", "detach", "readClock", "stopClock"), "录音操作无效")
         values = programme.anchor(position, rate, duration if duration is not None else self.doc["duration"])
         require(self.doc["duration"] in (None, values["duration"]), "节目总长变化，请先停止并确认是否换集")
         require(type(generation) is int, "请刷新录音状态")
         reply = queue.Queue(maxsize=1)
         require(not self.signal.is_set(), "录音已经停止，请刷新")
+        if op == "readClock":
+            require(confirmed is True and layout in ("total", "remaining"), "请确认识别范围和右侧时钟的含义")
+            values["layout"] = layout
+        if (self.reader and self.generation == generation and request not in self.recent and
+                op in ("pause", "calibrate", "stopClock")):
+            self.reader.cancel.set()
         if (self.started is not None and self.player and self.tracking and
                 self.generation == generation and request not in self.recent):
             # Cancel in-flight transport permission before the disk worker sees
             # the user's command. A late seek reply must never start playback.
-            if op == "detach" or (op == "resume") == self.paused:
+            if op == "detach" or (op in ("pause", "resume", "calibrate") and (op == "resume") == self.paused):
                 self.player.cancel.set()
         self._put("command", (op, generation, request, values, reply))
         try:
@@ -128,12 +139,28 @@ class Capture:
                 return
             require(self.started is not None and generation == self.generation and not self.signal.is_set(),
                     "录音状态已变化，请刷新")
+            if op in ("readClock", "stopClock"):
+                require(not self.tracking and not self.paused, "请在手动录音期间单独开启识别")
+                if op == "readClock":
+                    require(self.reader is None, "本次识别已开启")
+                    reader = local_clock.Reader(self.session["target"], values["layout"], self.doc["duration"])
+                    reader.start(self.signal, self._put)
+                    self.reader = reader
+                    self.visual = dict(state="selecting", clock=None)
+                else:
+                    require(self.reader is not None, "识别已关闭")
+                    self._end_visual()
+                with self.owner.lock:
+                    self.generation += 1
+                    self.recent.append(request)
+                return
             require(op == "detach" and self.tracking or
                     op != "detach" and (op == "resume") == self.paused, "暂停状态已变化，请刷新")
             total = values["duration"] if values["duration"] is not None else self.doc["duration"]
             programme.anchor(values["position"], values["rate"], total)
             require(self.doc["duration"] in (None, total), "节目总长变化，请先停止并确认是否换集")
             writing = True
+            self._end_visual()
             if self.tracking:
                 self.player.cancel.set()
                 self.tracking = self.waiting = self.following = False
@@ -164,7 +191,7 @@ class Capture:
                 if not self.signal.is_set():
                     self.owner.info.update(state="paused" if self.paused else "recording",
                                            level=0, message=self.warning)
-        except (Problem, OSError) as exc:
+        except (Problem, OSError, RuntimeError) as exc:
             reply.put(str(exc) if isinstance(exc, Problem) else "无法保存，请核对磁盘空间")
             if writing:
                 raise
@@ -172,6 +199,34 @@ class Capture:
         finally:
             if request in self.recent:
                 reply.put("")
+
+    def _end_visual(self):
+        if self.reader:
+            self.reader.cancel.set()
+            self.reader = None
+        self.visual = None
+
+    def _visual(self, payload, now):
+        reader, state, clock = payload
+        if reader is not self.reader or reader.cancel.is_set() or self.signal.is_set():
+            return
+        if state == "ready":
+            run = self.pieces.run
+            if run and not run["uncertain"] and self.has_sound:
+                pos = programme.at_frame(run, self.packet_count)
+                if pos is not None and abs(pos-clock["position"]) > 2000:
+                    state = "conflict"
+        with self.owner.lock:
+            if state in ("reading", "ready"):
+                self.visual_time = now
+                self.visual = dict(state=state, clock=clock)
+            else:
+                self._end_visual()
+                reason = {"window":"窗口切换、移动或遮挡", "digits":"未读到两个完整时间",
+                          "cancelled":"未完成框选", "conflict":"进度回跳或读数不一致",
+                          "timeout":"读取超时"}.get(state, "识别组件或窗口绘制不可用")
+                self.generation += 1
+                self.owner.info.update(message=reason + "，已关闭局部识别。录音继续，可手动校准")
 
     def _data(self, data, now):
         if self.paused or self.waiting or not data or self.started is None:
@@ -314,6 +369,8 @@ class Capture:
                     self.player.start(self.signal, self._put)
             elif op in ("observe", "lost", "located", "link_failed"):
                 self._observe(op, payload, now)
+            elif op == "visual":
+                self._visual(payload, now)
             elif op == "gap" and not self.paused:
                 self._break("Windows 报告音频中断")
             elif op == "command":
@@ -353,6 +410,7 @@ class Capture:
             self.error = "录音意外中断，请核对最后保存点"
         finally:
             self.signal.set()
+            self._end_visual()
             self.pieces.close()
             if self.player:
                 self.player.close()

@@ -25,11 +25,12 @@ DOCS = ("README.md", "CHANGELOG.md", "docs/guide.md", "docs/development.md",
 TESTS = ("support.py", "test_assessment.py", "test_batch.py", "test_components.py","test_connections.py",
          "test_maintenance.py", "test_updates.py", "test_media.py", "test_studio_desk.py", "test_studio_profiles.py",
          "test_studio_release.py", "test_studio_speech.py", "test_video_learning_windows.py")
-DESK += ["recorder", "recording_notes", "wasapi", "programme", "player"]
+DESK += ["recorder", "recording_notes", "wasapi", "programme", "player", "local_clock"]
 DESK += ["record_store", "smart_recorder", "wave_match", "record_edit", "record_delivery"]
 STATIC += ["recorder.js", "recorder.css", "smart-recording.js", "record-review.js"]
 TESTS += ("test_recorder.py", "test_recording_notes.py", "test_wasapi.py", "test_programme.py")
 TESTS += ("test_smart_recorder.py", "test_record_edit.py", "test_record_delivery.py", "test_player.py")
+TESTS += ("test_local_clock.py",)
 VERSION = json.loads((APP / "video_learning/desk/version.json").read_text(encoding="utf-8"))["version"]
 PREFIX = "media-transcriber-" + VERSION
 
@@ -147,7 +148,7 @@ def build(out, runtime_file=None, commit=None):
     source=base.copy()
     source.update({p:source_file(ROOT/p,ROOT) for p in
                    ("tools/build.py","tools/smoke.py","tools/installer.py","tools/installer.cs",
-                    "tools/player.py","tools/player.cs")})
+                    "tools/player.py","tools/player.cs","tools/clocks.cs","tools/clock_samples.cs")})
     source.update({"tests/"+f: source_file(ROOT/"tests"/f, ROOT) for f in TESTS})
     results=[archive(out,PREFIX+"-源码",source)]
     if runtime_file:

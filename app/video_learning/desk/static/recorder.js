@@ -49,7 +49,8 @@ const recorder = (() => {
     }
     if(!shown())return
     if(live(result)){
-      if(changed||!$('#recLive')||result.state!==previous.state||result.tracking!==previous.tracking)monitor()
+      if(changed||!$('#recLive')||result.state!==previous.state||result.tracking!==previous.tracking||
+         !!result.visual!==!!previous.visual)monitor()
       updateLive()
     }else if(ended(result)&&(changed||live(previous)))report()
   }
@@ -121,7 +122,7 @@ const recorder = (() => {
         ${field('音频语言',`<select id="recLang">${choices(lang,'auto')}</select>`)}
       </div>
       <small id="recHint"></small>
-      <div class="notice green">WAV 保存在资料库的「录音」目录。不录麦克风和画面，不上传。关闭页面后仍会录制，最长 5 小时。</div>
+      <div class="notice green">WAV 保存在资料库的「录音」目录。不录麦克风，不保存画面，不上传。智能录音可另行开启局部时间识别。关闭页面后仍会录制，最长 5 小时。</div>
       </div>`,'开始录音',()=>{
         const mode=$('#recMode').value
         const limit=$('#recLimit').value

@@ -93,6 +93,23 @@ const smartRecording=(()=>{
         </div>`}`
     if($('#smBind'))$('#smBind').onchange=e=>{$('#smLinks').hidden=!e.target.checked}
   }
+  function visualPanel(r) {
+    if(r.visual)return `<div class="smReceipt"><b>局部识别 · 仅供参考</b>
+      <div id="smVisual" role="status"></div>${linkBtn('smVisualOff','关闭时间识别')}</div>`
+    return `<details><summary>从播放器局部识别时间</summary>
+      <div class="stack tight">
+        <small>仅本次、仅在本机内存读取两个时间框。不会保存或上传图像，也不会自动定位、停录或改变断点。</small>
+        ${field('第二个时间框显示','<select id="smLayout"><option value="">请先选择</option><option value="total">节目总长</option><option value="remaining">剩余时间或倒计时</option></select>')}
+        <small>开启后请在 10 秒内切到所选播放器，依次框选当前位置和第二个时间。只框数字及符号，四周稍留空白。按 Esc 取消，切换窗口后自动关闭。</small>
+        ${btn('smVisualOn','仅本次允许框选并识别','','tiny')}
+      </div></details>`
+  }
+  handlers.smVisualOn=()=>{
+    const layout=$('#smLayout').value
+    if(!layout)throw Error('请先确认第二个时间框显示的是节目总长还是剩余时间。')
+    return recorder.control('readClock',{layout,confirmed:true})
+  }
+  handlers.smVisualOff=()=>recorder.control('stopClock')
   function live(r) {
     if(r.state==='starting'||r.state==='stopping')return ''
     const paused=r.state==='paused'
@@ -103,7 +120,7 @@ const smartRecording=(()=>{
         ${anchorFields(paused?r.point:null,r.clock?.duration,r.clock?.rate)}
         <div class="between"><small>位置不确定时请留空，之后可回听定位。</small>
         ${paused?btn('smResume','继续录音','','primary tiny'):btn('smCalibrate','从这里校准','','tiny')}</div>
-      </details></div>`
+      </details>${paused||r.tracking?'':visualPanel(r)}</div>`
   }
   function update(r) {
     const c=r.clock
@@ -118,6 +135,11 @@ const smartRecording=(()=>{
       <div class="smBar"><i style="width:${c.percent??0}%"></i></div>
       <div>剩余 ${clock(c.remaining)} · ${c.rate?c.rate+'×':'倍速未知'}${timing}${end}</div>`
     if($('#smSaved'))$('#smSaved').textContent='已保存 '+clock(r.saved*1000)+' · 断点 '+clock(r.point)
+    if($('#smVisual')&&r.visual){
+      const v=r.visual.clock
+      $('#smVisual').textContent=v?`${clock(v.position)} / ${clock(v.duration)} · 剩余 ${clock(v.remaining)} · ${new Date(v.updated).toLocaleTimeString('zh-CN',{hour12:false})}`:
+        r.visual.state==='selecting'?'请在 10 秒内切到播放器，依次框选两个时间。按 Esc 可取消。':'正在核对连续三个读数，请保持播放器在前台。'
+    }
   }
   handlers.smPause=()=>recorder.control('pause')
   handlers.smDetach=()=>recorder.control('detach')

@@ -71,6 +71,7 @@ internal static class Player {
 
     static void Serve() {
         string line;
+        Clocks clocks = null;
         while ((line = Console.ReadLine()) != null) {
             var q = Json.Deserialize<Request>(line);
             if (target == null) target = Process.GetProcessById(q.pid);
@@ -78,7 +79,16 @@ internal static class Player {
                 Console.WriteLine("{\"error\":\"expired\"}");
                 return;
             }
-            var result = Observe(q);
+            object result;
+            if (q.action == "select" && clocks == null && manager == null) {
+                clocks = new Clocks(q.pid);
+                result = clocks.Select();
+            } else if (clocks != null) {
+                if (q.action != "clock") return;
+                result = clocks.Read();
+            } else {
+                result = Observe(q);
+            }
             Console.WriteLine(Json.Serialize(result));
         }
     }

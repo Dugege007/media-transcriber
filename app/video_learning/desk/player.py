@@ -74,16 +74,28 @@ class Player:
 
         threading.Thread(target=reader, name="player-reader", daemon=True).start()
 
-    def exchange(self, action="read", **fields):
+    def exchange(self, action="read", *, cancelled=None, **fields):
         if self.closed:
             return {"error": "expired"}
         try:
+            if cancelled and cancelled():
+                return {"error": "cancelled"}
             if self.proc is None:
                 self._start()
             msg = dict(action=action, pid=self.pid, birth=self.birth, **fields)
             self.proc.stdin.write(json.dumps(msg, allow_nan=False).encode("ascii") + b"\n")
             self.proc.stdin.flush()
-            line = self.replies.get(timeout=4)
+            end = time.monotonic() + (55 if action == "select" else 4)
+            while True:
+                if cancelled and cancelled():
+                    self.close()
+                    return {"error": "cancelled"}
+                try:
+                    line = self.replies.get(timeout=.1 if cancelled else 4)
+                    break
+                except queue.Empty:
+                    if time.monotonic() >= end:
+                        raise
             result = json.loads(line or b"{}")
             if result and not result.get("error"):
                 return result
