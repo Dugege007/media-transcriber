@@ -21,12 +21,39 @@
 .btn.primary.recStop{background:#b5372b;border-color:#b5372b}
 .btn.primary.recStop:hover{background:#952d23}
 .recPath{user-select:all;background:var(--ground);padding:10px 12px;border-radius:9px}
+.recToggle{display:flex;align-items:center;gap:8px;font-weight:550}
+.recToggle input{width:17px;height:17px;margin:0}
+.smBox,.smPart{border:1px solid var(--line);border-radius:12px;padding:12px 15px;min-width:0;margin:0}
+.smBox legend{color:var(--accent);font-weight:600;padding:0 6px}
+.smBox.stack.tight,.smControls.stack.tight{gap:10px}
+.recAnchors{display:grid;grid-template-columns:1fr 1fr .77fr;gap:10px;min-width:0;margin:6px 0}
+.recAnchors input{min-width:0;width:100%;font-variant-numeric:tabular-nums}
+.smSummary{display:flex;flex-wrap:wrap;gap:12px 28px;background:var(--soft);border-radius:12px;color:var(--accent);padding:14px 18px}
+.smSummary b{display:block;font-variant-numeric:tabular-nums;font-size:17px}
+.smPart summary,.smControls summary{cursor:pointer;color:var(--accent);font-weight:550}
+.smPart[open] summary{margin-bottom:8px}
+.smPieces{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0;overflow-y:auto;max-height:170px}
+.smHole{border-top:1px solid var(--line);padding-top:9px;font-variant-numeric:tabular-nums}
+#smMargin{width:74px;min-height:32px;padding:4px 8px}
+#programmeClock{margin:16px 0;padding:12px 0;border-block:1px solid #ffffff33}
+#programmeClock strong,#programmeClock b{font-size:18px;color:white}
+.smBar{height:4px;background:#ffffff30;margin:8px 0;overflow:hidden;border-radius:5px}
+.smBar i{display:block;height:100%;background:#99ecc6}
+.recSmall{text-align:center}
+.recSmall+#recClock{margin-top:0;font-size:35px}
 @media(max-width:540px){
  #top .recButton{padding-inline:10px;gap:7px}
  #top .recButton:not(.recording){width:35px}
  #top .recButton:not(.recording) b{display:none}
  #top .recButton:not(.recording) span{box-shadow:0 0 0 3px #fff,0 0 0 4.5px #c64239}
  #recLive{padding:16px}
+ .recAnchors{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+ .recAnchors label:last-child{grid-column:span 2}
+ #programmeClock strong,#programmeClock b{font-size:15px}
+ #recDialog .between{flex-wrap:wrap;gap:6px}
+ .recSetup #recTarget{max-width:100%}
+ .dialogfoot:has(.recStop),#dialogForm:has(#recDialog) .dialogfoot{padding:12px;gap:6px;flex-wrap:wrap}
+ #dialogForm:has(#recDialog) .dialogfoot .btn{padding-inline:11px}
 }
 @media(max-width:385px){
  #top .btn[data-op="import"]{padding-inline:9px}

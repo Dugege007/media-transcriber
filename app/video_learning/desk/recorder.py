@@ -10,7 +10,7 @@ import time
 import wave
 
 from ..core import Problem, child, require
-from . import player, recording_notes, wasapi
+from . import player, programme, record_store, recording_notes, smart_recorder, wasapi
 from .catalog import series_of
 from .service import validate
 
@@ -19,7 +19,7 @@ from .service import validate
 MAX_SECONDS = 5 * 3600
 FRAME = wasapi.CHANNELS * 2
 RATE = wasapi.RATE
-LIVE = ("starting", "recording", "stopping")
+LIVE = ("starting", "recording", "paused", "stopping")
 
 
 def _check_space(root):
@@ -77,6 +77,26 @@ class Recorder:
         self.info = {"state": "idle"}
         self.offered = {}
         self.pending_player = None
+        self.smart = None
+
+    @property
+    def store(self):
+        return record_store.Store(self.app.home)
+
+    def history(self):
+        return self.store.history()
+
+    def detail(self, record, margin=15000):
+        with self.store.writer():
+            doc = self.store.recover(record)
+            return record_store.describe(doc, margin)
+
+    def control(self, id, op, generation, request, **options):
+        with self.lock:
+            require(self.info.get("id") == id and self.busy() and self.smart, "智能录音已变更，请刷新")
+            active = self.smart
+        active.command(op, generation, record_store.checked(request), **options)
+        return self.status()
 
     def probe(self, target):
         """Only query a process offered by the local picker. No transport commands."""
@@ -134,12 +154,15 @@ class Recorder:
             view = self.info.copy()
             if view["state"] in LIVE and self.started is not None:
                 now = time.monotonic()
-                view["elapsed"] = min(now - self.started, self.seconds)
+                if self.smart:
+                    view.update(self.smart.status(now))
+                else:
+                    view["elapsed"] = min(now - self.started, self.seconds)
                 if now - self.last_peak > .35:
                     view["level"] = 0
             return view
 
-    def start(self, target, options, limit=0, title=""):
+    def start(self, target, options, limit=0, title="", smart=None):
         require(type(limit) is int and 0 <= limit <= MAX_SECONDS, "定时范围为 1 秒到 5 小时，0 表示手动停止")
         require(isinstance(title, str) and len(title) <= 50 and
                 not re.search(r'[\\/:*?"<>|\x00-\x1f\ud800-\udfff]', title), "请使用不含文件保留字符的标题，最多 50 字")
@@ -150,6 +173,10 @@ class Recorder:
             folder = child(self.app.home, "录音")
             folder.mkdir(parents=True, exist_ok=True)
             _check_space(folder)
+            if smart is not None:
+                return self._start_smart(target, options, limit, title.strip(), smart)
+            self._release_probe()
+            self.smart = None
             session = secrets.token_hex(12)
             name = f"{datetime.now():%Y%m%d-%H%M%S} {title.strip() or '系统内录'}-{session[:6]}.wav"
             path = child(folder, name)
@@ -166,6 +193,61 @@ class Recorder:
                 self.info = {"state": "idle"}
                 raise Problem("无法启动录音线程") from None
             return self.status()
+
+    def _start_smart(self, target, options, limit, title, values):
+        require(isinstance(values, dict) and set(values) <= {
+            "position", "rate", "duration", "record", "revision", "confirmed", "request"},
+            "请核对智能录音参数")
+        point = programme.anchor(values.get("position"), values.get("rate"), values.get("duration"))
+        request = record_store.checked(values.get("request"))
+        store = self.store
+        held = ExitStack()
+        held.enter_context(store.writer())
+        try:
+            record_store.space(self.app.home, (limit or MAX_SECONDS) * RATE * FRAME)
+            if values.get("record") is not None:
+                require(values.get("confirmed") is True and type(values.get("revision")) is int,
+                        "请重新确认同一期节目和播放应用")
+                doc = store.load(values["record"], values["revision"])
+                require(doc["state"] != "recording", "请先恢复上次的录音")
+                require(doc["duration"] is None or point["duration"] in (None, doc["duration"]),
+                        "节目总长不同，请核对集次")
+                doc["duration"] = doc["duration"] or point["duration"]
+                programme.anchor(point["position"], point["rate"], doc["duration"])
+            else:
+                doc = store.new(title, point["duration"], options, request)
+            require(not any(s["request"] == request for s in doc["sessions"]), "本次录音已受理，请刷新")
+            session = dict(id=record_store.key(), request=request, target=target, limit=limit,
+                           started=record_store.stamp(), frames=0, events=[], reason="")
+            doc["sessions"].append(session)
+            doc.update(state="recording", reason="")
+            store.commit(doc)
+            self._release_probe()
+            self.signal = threading.Event()
+            self.started = None
+            self.smart = smart_recorder.Capture(self, store, doc, session, point)
+            self.info = dict(state="starting", id=session["id"], label=self.offered[target], smart=True,
+                             record=doc["id"], title=doc["title"], elapsed=0, limit=limit, level=0,
+                             heard=False, path="", message="", task="", generation=0, saved=0)
+            worker = threading.Thread(target=self._smart_worker, args=(self.smart, target, held),
+                                      name="smart-recorder", daemon=True)
+            worker.start()
+        except Exception:
+            held.close()
+            if self.info["state"] == "starting":
+                self.info = {"state": "idle"}
+            raise
+        return self.status()
+
+    def _smart_worker(self, capture, target, held):
+        try:
+            with held:
+                capture.run(target)
+        finally:
+            with self.lock:
+                self.info.update(capture.status(time.monotonic()))
+                self.info.update(state="failed" if capture.error else "saved", level=0,
+                                 message=capture.error or capture.ending + "，请回听并核对范围")
 
     def stop(self, id):
         with self.lock:

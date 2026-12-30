@@ -24,6 +24,7 @@ from .recorder import Recorder
 STATIC = Path(__file__).with_name("static")
 FILES = {"": "index.html", "ui.css": "ui.css", "app.js": "app.js", "logo.svg": "logo.svg",
          "recorder.js": "recorder.js", "recorder.css": "recorder.css",
+         "smart-recording.js": "smart-recording.js",
          "icons.js": "icons.js", "library.js": "library.js", "setup.js": "setup.js",
          "ingest.js": "ingest.js", "reading.js": "reading.js", "profiles.js": "profiles.js",
          "speech.js": "speech.js", "review.js": "review.js","connections.js":"connections.js",
@@ -97,8 +98,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(wire)
 
-    def stream(self, target):
-        size = target.stat().st_size
+    def stream(self, target, opened=None):
+        size = os.fstat(opened.fileno()).st_size if opened else target.stat().st_size
         header = self.headers.get("Range")
         try:
             left, right = region(header,size)
@@ -116,7 +117,8 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         if self.command == "HEAD":
             return
-        with target.open("rb") as f:
+        with ExitStack() as stack:
+            f = opened or stack.enter_context(target.open("rb"))
             f.seek(left)
             while left < right:
                 data = f.read(min(right-left,256*1024))
@@ -140,6 +142,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.touch()
                 if m[3] == "recording":
                     return self.stream(self.server.recorder.playback(m[2]))
+                if m[3].startswith("piece-"):
+                    with self.server.recorder.store.playback(m[2], m[3][6:]) as stream:
+                        return self.stream(Path(stream.name), stream)
                 return self.stream(self.server.app.file(m[2],m[3]))
         except (BrokenPipeError, ConnectionError):
             return
@@ -206,11 +211,13 @@ class Handler(BaseHTTPRequestHandler):
                         0 < length <= 10_000_000, "请求格式有误或文本超过 10 MB")
                 request = json.loads(self.rfile.read(length))
                 op = request["action"]
-                if op in ("recordSources", "recordStart", "recordStatus", "recordStop", "recordProbe"):
+                if op in ("recordSources", "recordStart", "recordStatus", "recordStop", "recordProbe",
+                          "recordHistory", "recordDetail", "recordControl"):
                     recorder = self.server.recorder
                     actions = {"recordSources": recorder.sources, "recordStart": recorder.start,
                                "recordStatus": recorder.status, "recordStop": recorder.stop,
-                               "recordProbe": recorder.probe}
+                               "recordProbe": recorder.probe, "recordControl": recorder.control,
+                               "recordHistory": recorder.history, "recordDetail": recorder.detail}
                     result = actions[op](**request.get("data", {}))
                 elif op == "boot":
                     result = {"media":self.server.media_key, "version":self.server.release,
