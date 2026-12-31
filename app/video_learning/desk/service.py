@@ -1,9 +1,10 @@
 """Use cases shared by the local application and terminal. No personal server imports."""
 from pathlib import Path
 import re
+import tempfile
 
 from .. import editions, jobs, media, sources, speakers, tracks
-from ..core import Problem, child, digest, encoded, lock, read, require, stamp
+from ..core import Problem, child, digest, encoded, fingerprint, immutable, lock, read, require, stamp
 from .catalog import Catalog, series_of
 from .components import Components
 from .online import Online
@@ -89,7 +90,7 @@ class Workspace:
         with lock(self.components.path):
             return self._prepare(source,options,progress,expected_hash=expected_hash)
 
-    def _prepare(self, source, options, progress, *, expected_hash=None):
+    def _prepare(self, source, options, progress, *, expected_hash=None, tab_hash=None):
         validate(options)
         self.components.ensure("ffmpeg")
         if not isinstance(source,Path):
@@ -99,19 +100,24 @@ class Workspace:
         item = jobs.prepare(self.home, source, audio_index=options.get("audio_index",0),
                             expected_hash=expected_hash)
         uid = item["id"]
+        if tab_hash:
+            folder = jobs.directory(self.home,uid)
+            with lock(folder):
+                immutable(child(folder, "tab-" + tab_hash + ".json"), {
+                    "webm":tab_hash, "ogg":expected_hash, "scope":"fragment", "codec":"opus"})
         self.catalog.attach(uid, series=sid)
-        progress("已保存原件", uid)
+        progress("已保存待核录音" if tab_hash else "已保存原件", uid)
         if item["tracks"]:
             return "已有文字版本，保留现有校订。可在详情选择分人或重新转写"
         if not item["languages"]:
             return "已保存无声视频"
-        return self._process(uid,options,progress)
+        return self._process(uid,options,progress,tab_recording=tab_hash is not None)
 
     def process(self, uid, options, progress):
         with lock(self.components.path):
             return self._process(uid,options,progress)
 
-    def _process(self, uid, options, progress):
+    def _process(self, uid, options, progress, *, tab_recording=False):
         validate(options)
         self.components.ensure("ffmpeg")
         if options.get("speakers") is not None:
@@ -127,13 +133,13 @@ class Workspace:
             info = jobs.status(folder)
             require(info["languages"], "未找到声音轨道")
             if not (folder/"audio.json").is_file():
-                from ..core import immutable
                 src, meta = jobs.source_media(folder)
                 sound = media.extract_audio(src, meta, child(folder, "audio.wav"))
                 immutable(child(folder,"audio.json"), dict(sound,media=meta["sha256"]))
             seg = speakers.diarize(folder,count) if count is not None else None
             if mode == "only":
-                return "已保存原件和音轨"+(f" · 分出 {seg['count']} 人" if seg else "")
+                message = "已保存 Ogg 片段和音轨" if tab_recording else "已保存原件和音轨"
+                return message+(f" · 分出 {seg['count']} 人" if seg else "")
             if mode == "align":
                 require(tid and seg, "请先选择逐字稿和分人方式")
                 _, base = tracks.load(folder, tid)
@@ -171,6 +177,29 @@ class Workspace:
                 prefix += f" · 匹配 {n} 人"
             return prefix+f" · {pending} 行归属待核"
         return "本地转写完成"
+
+    def submit_tab(self, source, options, cleanup=None):
+        """Explicit file import only. No browser connection or automatic transcription."""
+        validate(options)
+        require(options.get("mode") in ("local","only") and options.get("audio_index",0) == 0,
+                "请选择保存录音或本机转写")
+        series_of(self.catalog.load(),options.get("series",""))
+        require(isinstance(source,Path) and source.suffix.lower() == ".webm"
+                and source.is_file() and not source.is_symlink()
+                and 0 < source.stat().st_size <= media.TAB_LIMIT, "请核对标签录音文件")
+        original = fingerprint(source)
+
+        def convert(update):
+            with lock(self.components.path), tempfile.TemporaryDirectory(dir=self.catalog.base) as work:
+                self.components.ensure("ffmpeg")
+                update("正在核对标签录音并无损重封装")
+                dest = child(Path(work), "标签录音-待核片段-" + original[:12] + ".ogg")
+                media.remux_tab(source,dest)
+                require(fingerprint(source) == original, "导入期间录音已变化，请重新选择")
+                return self._prepare(dest,options,update,expected_hash=fingerprint(dest),tab_hash=original)
+
+        return self.tasks.submit("标签录音 · 待核片段",convert,cleanup=cleanup,
+                                 request=digest(encoded(["tab",original,options])),live_only=True)
 
     def submit_source(self, source, options, cleanup=None):
         validate(options)

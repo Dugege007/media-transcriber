@@ -159,6 +159,11 @@ class Handler(BaseHTTPRequestHandler):
         opts = json.loads(unquote(self.headers["X-Options"]))
         filename = source_name(unquote(self.headers["X-Name"]))
         require(isinstance(opts,dict), "请核对选项")
+        tab = opts.pop("tabRecording", False)
+        require(type(tab) is bool, "请明确选择录音来源")
+        if tab:
+            require(filename.lower().endswith(".webm") and 0 < size <= media.TAB_LIMIT,
+                    "标签录音只接受不超过 256 MiB 的 WebM")
         root = self.server.app.catalog.base
         root.mkdir(parents=True, exist_ok=True)
         require(0 < size <= 20*1024**3 and shutil.disk_usage(root).free > size*2+20_000_000,
@@ -172,7 +177,8 @@ class Handler(BaseHTTPRequestHandler):
                     require(block,"传输中断，原文件不受影响")
                     size -= len(block)
                     f.write(block)
-            return self.server.app.submit_source(src,opts,temp.cleanup)
+            submit = self.server.app.submit_tab if tab else self.server.app.submit_source
+            return submit(src,opts,temp.cleanup)
         except Exception:
             temp.cleanup()
             raise

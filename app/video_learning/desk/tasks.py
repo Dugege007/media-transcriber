@@ -47,11 +47,13 @@ class Tasks:
         self.history = [r for i,r in enumerate(self.history) if i < 100 or r["state"] in LIVE]
         save(self.file, self.history)
 
-    def submit(self, title, func, uid="", cleanup=None, request=None, origin=None, completed=None):
+    def submit(self, title, func, uid="", cleanup=None, request=None, origin=None, completed=None,
+               *, live_only=False):
         with self.mutex:
             if request is not None:
                 require(isinstance(request, str) and re.fullmatch("[a-f0-9]{64}",request), "请求编号格式不符")
-                existing = next((r for r in self.history if r.get("request")==request), None)
+                existing = next((r for r in self.history if r.get("request")==request
+                                 and (not live_only or r["state"] in LIVE)), None)
                 if existing:
                     if cleanup:
                         cleanup()

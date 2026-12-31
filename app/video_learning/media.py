@@ -16,6 +16,7 @@ LOCAL = ["-protocol_whitelist", "file", "-format_whitelist", FORMATS]
 SUFFIXES = {".mp4", ".mkv", ".mov", ".webm", ".avi", ".flv", ".ts", ".m4v", ".wmv", ".mpg"}
 AUDIO = {".mp3", ".m4a", ".m4b", ".wav", ".flac", ".aac", ".ogg", ".opus", ".aif", ".aiff"}
 LOCAL_SUFFIXES = SUFFIXES | AUDIO
+TAB_LIMIT = 256 * 1024**2
 
 
 def _ff(*args, timeout=120, label="媒体处理"):
@@ -25,6 +26,67 @@ def _ff(*args, timeout=120, label="媒体处理"):
 
 def duration_ok(actual, expected):
     return abs(actual - expected) <= min(5.0, max(0.65, expected * .015))
+
+
+def remux_tab(source, dest):
+    """Copy one local WebM Opus stream into a private, disposable Ogg target."""
+    require(source.suffix.lower() == ".webm" and not source.is_symlink()
+            and source.is_file() and 0 < source.stat().st_size <= TAB_LIMIT,
+            "标签录音应为不超过 256 MiB 的 WebM 文件")
+    require(dest.suffix == ".ogg" and not dest.exists() and not dest.is_symlink(),
+            "标签录音的临时目标不可用")
+    with source.open("rb") as f:
+        header = f.read(128)
+    require(header.startswith(b"\x1aE\xdf\xa3") and b"\x42\x82\x84webm" in header,
+            "未识别到 WebM 录音，请重新选择，不能只改后缀")
+    local = ["-protocol_whitelist", "file", "-format_whitelist", "matroska,webm"]
+    raw = run([tool("ffprobe"), "-v", "error", *local, "-count_packets", "-show_entries",
+               "stream=codec_type,codec_name,channels,sample_rate,initial_padding,nb_read_packets",
+               "-of", "json", source], timeout=120, label="检查标签录音")
+    streams = json.loads(raw).get("streams", [])
+    require(len(streams) == 1 and streams[0].get("codec_type") == "audio"
+            and streams[0].get("codec_name") == "opus" and streams[0].get("channels") in (1, 2)
+            and streams[0].get("sample_rate") == "48000",
+            "仅接受单条 Opus 音轨的标签录音，含画面请改用本地文件导入")
+    packets = int(number(streams[0].get("nb_read_packets"), "无法确认录音包数"))
+    skip = int(number(streams[0].get("initial_padding",0), "无法确认录音前导帧"))
+    require(packets > 1 and skip <= 65535, "录音包或前导帧异常")
+
+    def decoded(file):
+        data = _ff("-i", file, "-map", "0:a:0", "-af", "asetpts=N/SR/TB",
+                   "-t", "10806", "-c:a", "pcm_s16le", "-f", "hash", "-hash", "sha256",
+                   "-progress", "pipe:1", "-nostats", "pipe:1", timeout=1800, label="逐帧核对标签录音")
+        lines = data.splitlines()
+        hashes = [line for line in lines if line.startswith(b"SHA256=")]
+        stamps = [int(line[12:]) for line in lines if line.startswith(b"out_time_us=")
+                  and line[12:].isdigit()]
+        require(len(hashes) == 1 and stamps, "无法核对标签录音帧")
+        return hashes[0], round(max(stamps)*48000/1_000_000)
+
+    original, frames = decoded(source)
+    require(0 < frames <= 10805*48000, "标签录音为空或超过 3 小时，请分段录制")
+    # Browser timestamps jitter. Derive Ogg granules from packet durations.
+    # Some muxers also round encoder padding to whole milliseconds. In that
+    # case recover the last packet length on the actual Opus sample clock.
+    timing = r"setts=ts=if(eq(N\,0)\,TS\,PREV_OUTPTS+PREV_OUTDURATION)"
+    if skip:
+        timing = (rf"setts=ts=if(eq(N\,0)\,-{skip}\,PREV_OUTPTS+PREV_OUTDURATION)"
+                  rf":duration=if(eq(N\,{packets-1})\,{frames}-PREV_OUTPTS-PREV_OUTDURATION\,DURATION)"
+                  ":time_base=1/48000:prescale=1")
+    run([tool("ffmpeg"), "-nostdin", "-v", "error", "-xerror", *local, "-i", source,
+         "-map", "0:a:0", "-map_metadata", "-1", "-map_chapters", "-1", "-c:a", "copy",
+         "-bsf:a", timing,
+         "-fflags", "+bitexact", "-f", "ogg", "-n", dest], timeout=600, label="重封装标签录音")
+    info = probe(dest)
+    require(0 < info["duration"] <= 10805, "标签录音超过 3 小时，请分段录制")
+    signal = _ff("-i", dest, "-vn", "-af",
+                 "silenceremove=start_periods=1:start_duration=0.02:start_threshold=-80dB",
+                 "-frames:a", "1", "-f", "s16le", "pipe:1", timeout=600, label="检查标签录音电平")
+    require(signal, "未检测到有效声音，请核对标签静音、播放器音量和录音电平")
+
+    require((original,frames) == decoded(dest),
+            "重封装前后的录音帧不符，请保留原文件核对")
+    return info
 
 
 def probe(path, expected=None, *, audio_index=0):

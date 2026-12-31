@@ -68,7 +68,8 @@ function processing(){
 let chosen=[],inflight=null,shouldAbort=false,skipped=0
 function listFiles() {
   $('#filesList').innerHTML=chosen.map(f=>`<div class="split"><span class="truncate">${esc(f.webkitRelativePath||f.name)}</span><small>${(f.size/1048576).toFixed(1)} MB</small></div>`).join('')
-  $('#fileHint').textContent=chosen.length?`已选 ${chosen.length} 个文件${skipped?'，跳过 '+skipped+' 个其他文件':''}，点击重新选择`:'点击选择或拖入音频、视频'
+  $('#fileHint').textContent=chosen.length?`已选 ${chosen.length} 个文件${skipped?'，跳过 '+skipped+' 个其他文件':''}，点击重新选择`:
+    $('#tabFile')?'选择或拖入一段标签页录音':'点击选择或拖入音频、视频'
 }
 function upload(file,options,i,total){
   return new Promise((resolve,reject)=>{
@@ -95,7 +96,7 @@ function upload(file,options,i,total){
   })
 }
 handlers.abortUpload=()=>{shouldAbort=true;inflight?.abort()}
-handlers.pick=()=>$('#incoming').click()
+handlers.pick=()=>($('#tabFile')||$('#incoming')).click()
 const directory=document.createElement('input')
 directory.type='file'
 directory.multiple=true
@@ -113,19 +114,30 @@ handlers.import=(source='')=>{
   if(modal.open)shutdownModal()
   if(source!=='dropped')chosen=[]
   const fromURL=source==='url'
+  const fromTab=source==='tab'||(source==='dropped'&&chosen.length===1&&/^标签录音-待核片段-.*\.webm$/i.test(chosen[0].name))
   if(!cfg.ready.ffmpeg || (fromURL&&!cfg.ready.downloader)){
     popup('准备导入',info(!cfg.ready.ffmpeg?'缺少 FFmpeg。请在本机组件里选择音视频处理，按需添加本地转写或分人模型。':'链接导入需要 yt-dlp。也可以直接导入已下载的完整文件。'),
       '配置组件',()=>handlers.settings('local'),false,fromURL&&cfg.ready.ffmpeg?btn('import','改用文件','file','tiny'):'')
     return
   }
-  popup('导入音视频',`${tabs('import',{files:'本地文件',url:'视频链接'},fromURL?'url':'files')}
+  popup('导入音视频',`${tabs('import',{files:'本地文件',url:'视频链接',tab:'标签页录音'},fromURL?'url':fromTab?'tab':'files')}
     ${fromURL?field('视频链接或 BV 号 · 每行一条','<textarea id="url" rows="4" required autofocus placeholder="https://…" maxlength="204900"></textarea>','支持哔哩哔哩、YouTube。每批最多 100 条，重复单集将合并。仅下载有权使用的内容。'):
+      fromTab?`<input id="tabFile" type="file" accept=".webm" hidden>
+        <button class="dropzone" type="button" ${attr('pick')}>${icon('upload',28)}<b id="fileHint"></b><small>WebM / Opus 纯音频 · 最多 256 MiB</small></button>
+        <div id="filesList"></div>${check('tabChecked','我已回听并核对录音范围，按片段导入')}`:
       `<button class="dropzone" type="button" ${attr('pick')}>${icon('upload',28)}<b id="fileHint"></b><small>支持多选 · MP3、M4A、WAV、MP4、MKV 等</small></button><div class="row">${btn('pickFolder','选择文件夹','folder','tiny')}<small>含子目录 · 每批最多 100 个音视频</small></div><div id="filesList"></div>`}
     ${seriesField(ui.series)}${processFields()}
-    <div class="notice green">原件将保存到本机资料库，随后提取音轨。${fromURL?'网站限制可能导致下载失败，可改用合法获取的完整文件。':'批量文件将使用相同配置。'}</div>
+    <div class="notice green">${fromTab?'原始 WebM 请自行保留。资料库将保存无损重封装的 Ogg 和音轨。中断的录音可能缺少首尾。':
+      '原件将保存到本机资料库，随后提取音轨。'+(fromURL?'网站限制可能导致下载失败，可改用合法获取的完整文件。':'批量文件将使用相同配置。')}</div>
     <div id="uploading" hidden><p id="uploadName" class="wrap"></p><progress id="progress" value="0" max="1"></progress>${linkBtn('abortUpload','停止后续传输')}</div>`,'开始导入',async()=>{
       if(!fromURL && !chosen.length)throw new Error('请先选择音视频文件')
+      if(fromTab){
+        if(chosen.length!==1||!chosen[0].size||chosen[0].size>256*1024**2||!/[.]webm$/i.test(chosen[0].name))
+          throw new Error('请只选择一个不超过 256 MiB 的 WebM 录音')
+        if(!$('#tabChecked').checked)throw new Error('请先核对录音，再按片段导入')
+      }
       const options={...processing(),series:await currentGroup()}
+      if(fromTab)options.tabRecording=true
       if(fromURL){
         const urls=$('#url').value.split(/\r?\n/).map(v=>v.trim()).filter(Boolean)
         const result=await api('links',{urls,options})
@@ -153,6 +165,12 @@ handlers.import=(source='')=>{
       await queued()
     },true)
   if(!fromURL) listFiles()
+  if(fromTab){
+    $('#tabFile').onchange=e=>{receive(e.target.files);e.target.value=''}
+    $('#mode').value='only'
+    $('#mode').selectedOptions[0].textContent='仅保存 Ogg 和音轨'
+    if($('#split'))$('#split').checked=false
+  }
   bindGroup()
   bindProcess()
 }
@@ -160,6 +178,7 @@ function receive(files,ignored=0) {
   if(!files.length || modal.hasAttribute('aria-busy'))return
   skipped=ignored
   chosen=[...files]
+  if($('#tabChecked'))$('#tabChecked').checked=false
   if(modal.open && $('#fileHint'))listFiles()
   else handlers.import('dropped')
 }

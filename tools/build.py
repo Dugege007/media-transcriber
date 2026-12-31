@@ -30,7 +30,7 @@ DESK += ["record_store", "smart_recorder", "wave_match", "record_edit", "record_
 STATIC += ["recorder.js", "recorder.css", "smart-recording.js", "record-review.js"]
 TESTS += ("test_recorder.py", "test_recording_notes.py", "test_wasapi.py", "test_programme.py")
 TESTS += ("test_smart_recorder.py", "test_record_edit.py", "test_record_delivery.py", "test_player.py")
-TESTS += ("test_local_clock.py",)
+TESTS += ("test_local_clock.py", "test_tab_audio.py")
 VERSION = json.loads((APP / "video_learning/desk/version.json").read_text(encoding="utf-8"))["version"]
 PREFIX = "media-transcriber-" + VERSION
 
