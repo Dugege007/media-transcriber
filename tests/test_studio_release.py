@@ -9,6 +9,7 @@ from zipfile import ZipFile
 
 from support import Sandbox
 from video_learning.desk.server import FILES
+from video_learning.desk.maintenance import CHROME
 
 BASE = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("media_transcriber_build",BASE/"tools/build.py")
@@ -36,6 +37,12 @@ class Release(Sandbox):
                 self.assertNotIn(str(Path.home()).encode(),body)
             for leaf in FILES.values():
                 self.assertIn("app/video_learning/desk/static/"+leaf,hashes)
+            self.assertEqual(CHROME,{p for p in hashes if p.startswith("chrome/")})
+            self.assertEqual(CHROME,{p.relative_to(BASE).as_posix() for p in (BASE/"chrome").iterdir()
+                                    if p.is_file()})
+            self.assertIn("tools/browser_checks.py",hashes)
+            self.assertIn("tests/test_web_audio.mjs",hashes)
+            self.assertEqual(json.loads(archive.read(prefix+"chrome/manifest.json"))["version"],bundle.VERSION)
             self.assertNotIn("app/video_learning/transport.py",hashes)
             self.assertNotIn("app/video_learning/library.py",hashes)
             archive.extractall(self.root)

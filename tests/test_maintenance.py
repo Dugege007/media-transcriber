@@ -62,6 +62,23 @@ class Maintenance(Sandbox):
         with self.assertRaisesRegex(Problem, "收据"):
             m.preview(self.dest)
 
+    def test_extension_is_optional_but_unlisted_or_partial_trees_are_refused(self):
+        manifest = self.package/"SHA256.json"
+        files = read(manifest)
+        for name in sorted(m.CHROME):
+            save(self.package/name,b"fixture")
+            files[name] = fingerprint(self.package/name)
+        save(manifest,files)
+        m.verify_app(self.package)
+        save(manifest,{k:v for k,v in files.items() if k != "chrome/open.js"})
+        with self.assertRaisesRegex(Problem,"扩展"):
+            m.verify_app(self.package)
+        extra = "chrome/unlisted.js"
+        save(self.package/extra,b"untracked")
+        save(manifest,{**files,extra:fingerprint(self.package/extra)})
+        with self.assertRaisesRegex(Problem,"扩展"):
+            m.verify_app(self.package)
+
     def test_retains_unknown_contents_and_shared_settings(self):
         self.install()
         save(self.state/"preferences.json", {"tutorial": "local"})

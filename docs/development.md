@@ -37,6 +37,21 @@ python -B -X utf8 tools/smoke.py
 
 测试使用临时目录、合成素材和模拟服务。媒体集成测试需要 FFmpeg 与 FFprobe，可将它们加入 PATH，或设置 `VIDEO_LEARNING_TOOLS` 指向包含两个程序的目录。缺少工具时对应测试会跳过。
 
+### 网页音轨和单标签录音
+
+扩展代码在 `chrome/`。修改来源需同步核对来源表、可选域名、扩展页面连接策略、封装限制和测试。工作台版本与扩展清单版本须一致。构建时只打包固定文件，安装器不写浏览器设置。用 Chrome 的 [tabCapture](https://developer.chrome.com/docs/extensions/reference/api/tabCapture) 在服务工作线程取得一次性流标识，离屏页只请求该标签页的声音。分块和计数在同一笔 IndexedDB 事务中提交，用户清除暂存后方可开始下一段。
+
+在独立开发环境补做以下检查。第一条使用 Node.js 的内建测试工具。第二条使用 Python Playwright 以及支持扩展测试接口的 Chrome for Testing，另需 FFmpeg、FFprobe 和可用的 VP8、Opus、AAC、MP3 编码器。可用 `--browser` 指定测试用浏览器可执行文件，缺省使用 Playwright 的完整 Chromium。
+
+```powershell
+node --test tests/test_web_audio.mjs
+python -B -X utf8 tools/browser_checks.py
+```
+
+浏览器检查使用临时配置、合成信号和本地拦截的网页响应。下载样例在临时副本预授清单列出的域名，拒绝提示与时钟跳变分别模拟。录音、关闭面板、切换标签、换源、重启回读和中断恢复使用独立测试配置。测试不接触个人浏览器。另行实测公开来源、真实设备、不同声音的串音对照与一小时录音。不要把模拟停顿写成电脑真实休眠。
+
+标签录音只走工作台带会话授权的上传入口。核对 WebM 文档类型和单条 Opus 流，在本机将音频包复制到 Ogg，按解码采样帧数与 PCM 摘要复核。支持带前导采样的编码器时需要 FFmpeg 的 `setts` 滤镜支持 `prescale`。核对不通过请保留 WebM 并检查组件。入库资料以 Ogg 的内容识别，原始 WebM 和派生 Ogg 的摘要关系记录在资料目录的 `tab-<摘要>.json`。普通视频导入仍核对画面。
+
 ### 内录验证
 
 系统内录只通过带会话授权的工作台提供。默认测试使用合成 PCM 帧。在有播放设备的 Windows 11 上，可设置 `$env:MT_TEST_AUDIO_DEVICE='1'` 后运行上述测试，额外播放数秒低音量测试音，分别采集发声和静音测试进程。不会打开麦克风。

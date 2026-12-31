@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "音视频转写助手 · 网页音轨",
+  "description": "选择允许下载的独立网页音轨，或经确认录制一个标签页的声音。在本机回听并保存，不读取登录信息。",
+  "version": "0.5.1",
+  "minimum_chrome_version": "116",
+  "permissions": ["activeTab", "scripting", "tabCapture", "offscreen"],
+  "optional_permissions": ["webRequest"],
+  "optional_host_permissions": [
+    "https://www.nasa.gov/*",
+    "https://commons.wikimedia.org/*",
+    "https://upload.wikimedia.org/*"
+  ],
+  "action": {"default_title": "检查当前页的音轨"},
+  "background": {"service_worker": "open.js", "type": "module"},
+  "content_security_policy": {
+    "extension_pages": "default-src 'none'; script-src 'self'; object-src 'none'; style-src 'self'; img-src 'self'; media-src blob:; connect-src 'self' https://www.nasa.gov https://upload.wikimedia.org; base-uri 'none'; frame-ancestors 'none'"
+  }
+}

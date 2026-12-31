@@ -1,0 +1,44 @@
+*{box-sizing:border-box}
+:root{--ink:#172e30;--muted:#52696a;--line:#d9e5e2;--accent:#10695f;--soft:#e6f4ed;--paper:#fff;--warm:#924710}
+body{margin:0;background:#f7f9f8;color:var(--ink);font:14px/1.6 "Segoe UI","Microsoft YaHei UI",sans-serif}
+[hidden]{display:none!important}
+main{max-width:650px;margin:auto;padding:20px}
+header,.line{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+header{margin-bottom:16px}
+.brand{color:var(--accent);font-size:12px;font-weight:600;letter-spacing:.06em}
+h1,h2,p{margin:0;overflow-wrap:anywhere}
+h1{font-size:24px;line-height:1.35;margin-top:2px}
+h2{font-size:16px}
+p,small,footer{color:var(--muted);font-size:13px}
+p{margin:6px 0 10px}
+section{border:1px solid var(--line);background:var(--paper);border-radius:14px;padding:16px;margin-bottom:12px}
+input,button,select{accent-color:var(--accent);font:inherit;color:inherit}
+input:not([type=checkbox],[type=radio]),select,button{border:1px solid #c3d6d2;border-radius:9px;background:white;padding:7px 12px;max-width:100%}
+button{font-weight:600;cursor:pointer}
+button.primary{color:white;background:var(--accent);border-color:var(--accent)}
+button.link{border:none;color:var(--accent);font-size:13px;padding:4px 0;background:transparent}
+button:disabled{opacity:.53;cursor:default}
+button:enabled:hover{filter:brightness(.92)}
+:focus-visible{outline:3px solid #47a897;outline-offset:2px}
+#list{max-height:295px;overflow:auto}
+.item,.check{display:flex;align-items:flex-start;gap:8px;padding:10px 4px;cursor:pointer}
+.item{border-top:1px solid var(--line)}
+.item:has(:checked){background:var(--soft)}
+.item div{min-width:0;overflow-wrap:anywhere}
+.item b,.item small{display:block}
+input[type=radio],input[type=checkbox]{flex:none;width:16px;height:16px;margin:3px 3px 0}
+.check{padding:4px 0 12px}
+.blocked{cursor:default}
+.blocked small,.warn{color:var(--warm)}
+audio,progress{width:100%;margin-top:12px}
+.fields{display:flex;flex-wrap:wrap;gap:10px;margin:15px 0}
+.fields label{display:grid;gap:4px;flex:1 1 145px;min-width:0}
+.fields input{min-width:0}
+progress{height:7px;accent-color:var(--accent)}
+#clock{font-weight:600;font-variant-numeric:tabular-nums;color:var(--accent)}
+#level{flex:1;min-width:95px;height:22px}
+#stop{color:white;background:#a7302d;border-color:#a7302d}
+#replay{margin:2px 0 12px}
+#take[data-mode=live]{border-color:#c6746e}
+footer{padding:0 3px}
+@media(max-width:380px){main{padding:12px}section{padding:12px}.item b{font-size:13px}}

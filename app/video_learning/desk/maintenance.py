@@ -17,6 +17,9 @@ REGISTRY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\MediaTranscribe
 GROUPS = ("ffmpeg", "downloader", "whisper", "speakers", "tiny", "base", "small")
 DEFAULTS = ("app", "tools", "models", "cache", "settings", "integrations")
 VERSION = read(Path(__file__).with_name("version.json"))["version"]
+CHROME = {"chrome/"+name for name in (
+    "manifest.json sources.json open.js panel.html panel.css panel.mjs candidates.mjs audio.mjs "
+    "guard.mjs capture.html capture.mjs take.mjs take-ui.mjs").split()}
 
 
 def actual(path):
@@ -144,8 +147,10 @@ def verify_app(root, row=None, repair=False):
     if row:
         require(fingerprint(manifest) == row["manifest"], "原安装文件清单已变化")
     entries = read(manifest)
+    extension = {k for k in entries if k.startswith("chrome/")}
+    require(not extension or extension == CHROME, "浏览器扩展文件与清单不符")
     require({"app/studio.py", MANAGER, "runtime/pythonw.exe", "app/maintenance.py"} <= entries.keys()
-            and all(k.startswith(("app/", "docs/", "runtime/")) or
+            and all(k in CHROME or k.startswith(("app/", "docs/", "runtime/")) or
                     k in (MANAGER, "README.md", "CHANGELOG.md", "media-transcriber.ico",
                           "打开音视频转写助手.cmd", "创建桌面快捷方式.cmd") for k in entries), "非本应用运行包")
     return verified(root, entries, ("SHA256.json", RECEIPT) if row else ("SHA256.json",), repair)
@@ -259,6 +264,11 @@ def library_details(home):
             require(len(parts) == 4 and read(path.parent.parent/"media.json")["file"] == path.name,
                     "原件目录含其他材料")
             counts["原件副本"] += 1
+        elif len(parts) == 3 and (match := re.fullmatch(r"tab-([0-9a-f]{64})\.json", group)):
+            original, info = jobs.source_media(path.parent)
+            require(original.suffix == ".ogg" and read(path) == {
+                "webm":match[1], "ogg":info["sha256"], "scope":"fragment", "codec":"opus"},
+                "标签录音核对记录异常，请保留资料库")
         elif group in ("tracks", "diarizations", "asr", "speaker-cache", "remote-asr"):
             require(re.fullmatch(
                     r"(?:tracks|diarizations)/[0-9a-f]{16}\.json|asr/[0-9a-f]{20}/\d+\.json|"

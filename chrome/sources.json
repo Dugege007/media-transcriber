@@ -1,0 +1,10 @@
+{
+  "www.nasa.gov": {
+    "name": "NASA",
+    "audio": {"www.nasa.gov": ["/wp-content/uploads/"]}
+  },
+  "commons.wikimedia.org": {
+    "name": "维基共享资源",
+    "audio": {"upload.wikimedia.org": ["/wikipedia/commons/"]}
+  }
+}

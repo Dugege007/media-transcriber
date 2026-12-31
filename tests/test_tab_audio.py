@@ -12,7 +12,7 @@ from urllib.parse import quote
 
 from support import Sandbox, core, jobs
 from video_learning import media
-from video_learning.desk import server, service
+from video_learning.desk import maintenance, server, service
 
 
 class TabIntake(Sandbox):
@@ -167,3 +167,8 @@ class Opus(Sandbox):
         self.assertEqual(core.read(note),{"scope":"fragment","webm":core.fingerprint(src),
                                          "ogg":core.fingerprint(saved),"codec":"opus"})
         self.assertNotIn(str(Path(src).parent),note.read_text(encoding="utf8"))
+        _,files = maintenance.library_details(self.library)
+        self.assertIn(note.relative_to(self.library).as_posix(),files)
+        core.save(note,{**core.read(note),"ogg":"0"*64})
+        with self.assertRaisesRegex(core.Problem,"标签录音"):
+            maintenance.library_details(self.library)

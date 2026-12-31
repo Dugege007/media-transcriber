@@ -145,7 +145,8 @@ handlers.layout=()=>{
 handlers.settings=config=>{shutdownModal();return openView('settings',{config})}
 handlers.guide=()=>popup('使用指南',`<div>${goalPicker()}${lineItem('play','试用回听示例','无需安装，也不需要联网。','demo')}</div><div>
   ${lineItem('device','1　选处理方式','在设置中检查本机组件。使用本地转写时，导入的录音只在这台电脑上处理。','settings','local')}
-  ${lineItem('upload','2　添加节目','导入文件或单集链接。多人节目勾选分辨说话人，人数已知时可指定。已知字幕也可单独导入。')}
+  ${lineItem('upload','2　添加节目','导入文件或单集链接。多人节目可分辨说话人，已知字幕也可单独导入。')}
+  ${lineItem('play','在 Chrome 看视频','经授权，用程序包里的 chrome 扩展录制单个标签页。保存的 WebM 从「标签页录音」导入，MP3 和 M4A 使用「本地文件」。','import','tab')}
   ${lineItem('person','3　认领发言人','在本期人物里试听片段、填写姓名。为常驻人物勾选记住声音，下一期加入同一系列后自动比对。')}
   ${lineItem('notes','4　校对与整理','点击原话跳到时间点。校对后保留旧稿，学习笔记可随逐字稿导出。')}
   ${lineItem('link','5　连接其他 AI','可选用只读 MCP 连接，或直接把导出的文档交给熟悉的工具。','settings','ai')}</div>`)
