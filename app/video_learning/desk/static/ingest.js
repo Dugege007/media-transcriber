@@ -66,6 +66,17 @@ function processing(){
   return {mode:$('#mode').value,model:$('#mode').dataset.model,speakers,lang:$('#lang').value}
 }
 let chosen=[],inflight=null,shouldAbort=false,skipped=0
+const missingFile='请先选择音视频文件'
+const invalidTabFile='请只选择一个不超过 256 MiB 的 WebM 录音'
+const unconfirmedTab='请先核对录音，再按片段导入'
+function validTabFile(){
+  return chosen.length===1 && chosen[0].size>0 && chosen[0].size<=256*1024**2 && /[.]webm$/i.test(chosen[0].name)
+}
+// Only dismiss the warning for the input that was corrected, never an upload error.
+function dismissImportWarning(text){
+  const message=$('#message')
+  if(message?.textContent===text)message.hidden=true
+}
 function listFiles() {
   $('#filesList').innerHTML=chosen.map(f=>`<div class="split"><span class="truncate">${esc(f.webkitRelativePath||f.name)}</span><small>${(f.size/1048576).toFixed(1)} MB</small></div>`).join('')
   $('#fileHint').textContent=chosen.length?`已选 ${chosen.length} 个文件${skipped?'，跳过 '+skipped+' 个其他文件':''}，点击重新选择`:
@@ -130,11 +141,10 @@ handlers.import=(source='')=>{
     <div class="notice green">${fromTab?'原始 WebM 请自行保留。资料库将保存无损重封装的 Ogg 和音轨。中断的录音可能缺少首尾。':
       '原件将保存到本机资料库，随后提取音轨。'+(fromURL?'网站限制可能导致下载失败，可改用合法获取的完整文件。':'批量文件将使用相同配置。')}</div>
     <div id="uploading" hidden><p id="uploadName" class="wrap"></p><progress id="progress" value="0" max="1"></progress>${linkBtn('abortUpload','停止后续传输')}</div>`,'开始导入',async()=>{
-      if(!fromURL && !chosen.length)throw new Error('请先选择音视频文件')
+      if(!fromURL && !chosen.length)throw new Error(missingFile)
       if(fromTab){
-        if(chosen.length!==1||!chosen[0].size||chosen[0].size>256*1024**2||!/[.]webm$/i.test(chosen[0].name))
-          throw new Error('请只选择一个不超过 256 MiB 的 WebM 录音')
-        if(!$('#tabChecked').checked)throw new Error('请先核对录音，再按片段导入')
+        if(!validTabFile())throw new Error(invalidTabFile)
+        if(!$('#tabChecked').checked)throw new Error(unconfirmedTab)
       }
       const options={...processing(),series:await currentGroup()}
       if(fromTab)options.tabRecording=true
@@ -167,6 +177,7 @@ handlers.import=(source='')=>{
   if(!fromURL) listFiles()
   if(fromTab){
     $('#tabFile').onchange=e=>{receive(e.target.files);e.target.value=''}
+    $('#tabChecked').onchange=e=>{if(e.target.checked)dismissImportWarning(unconfirmedTab)}
     $('#mode').value='only'
     $('#mode').selectedOptions[0].textContent='仅保存 Ogg 和音轨'
     if($('#split'))$('#split').checked=false
@@ -178,7 +189,11 @@ function receive(files,ignored=0) {
   if(!files.length || modal.hasAttribute('aria-busy'))return
   skipped=ignored
   chosen=[...files]
-  if($('#tabChecked'))$('#tabChecked').checked=false
+  dismissImportWarning(missingFile)
+  if($('#tabChecked')){
+    $('#tabChecked').checked=false
+    if(validTabFile())dismissImportWarning(invalidTabFile)
+  }
   if(modal.open && $('#fileHint'))listFiles()
   else handlers.import('dropped')
 }

@@ -3,12 +3,15 @@ from argparse import ArgumentParser
 from contextlib import contextmanager
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT/"app"))
@@ -313,6 +316,61 @@ def downloads(pw, folder, browser, fixtures):
         print("range and navigation passed",flush=True)
 
 
+def check_import_form(pw, folder, browser):
+    """Use the saved take in a new local workbench. Validation must not enqueue it."""
+    from video_learning.desk import server, service
+
+    saved = folder/"saved.webm"
+    with patch.dict(os.environ):
+        app = service.Workspace(folder/"library",folder/"state",inherit=False)
+        # Only the readiness flag is needed to open the form in an empty profile.
+        config = app.components.inspect()
+        config["ready"]["ffmpeg"] = True
+        http = server.LocalServer(app,"test",{"os":"windows"})
+        with http, patch.object(app.components,"inspect",return_value=config):
+            threading.Thread(target=http.serve_forever,daemon=True).start()
+            try:
+                with pw.chromium.launch(headless=True,executable_path=browser) as chrome:
+                    page = chrome.new_page(viewport={"width":375,"height":810})
+                    page.goto(f"http://{http.host}/#{http.token}")
+                    page.locator("[data-op=recorder]").wait_for()
+                    page.locator("[data-op=import]").first.click()
+                    page.locator("[data-op=import][data-id=tab]").click()
+                    assert page.locator("#mode").input_value()=="only"
+                    picker = page.locator("#tabFile")
+                    review = page.locator("#tabChecked")
+                    alert = page.locator("#message")
+                    submit = page.locator("#accept")
+                    submit.click()
+                    assert alert.is_visible() and "请先选择音视频文件" in alert.inner_text()
+                    picker.set_input_files(saved)
+                    assert alert.is_hidden()
+                    submit.click()
+                    assert alert.is_visible() and "请先核对录音" in alert.inner_text()
+                    review.check()
+                    assert alert.is_hidden(), "confirmation left a stale review warning"
+                    picker.set_input_files(folder/"saved.ogg")
+                    assert not review.is_checked()
+                    submit.click()
+                    assert alert.is_visible() and "WebM" in alert.inner_text()
+                    review.check()
+                    assert alert.is_visible(), "confirmation hid a file error"
+                    picker.set_input_files(saved)
+                    assert not review.is_checked() and alert.is_hidden()
+                    page.route(f"http://{http.host}/upload",lambda r:r.fulfill(
+                        status=400,content_type="application/json",body='{"error":"upload refused"}'))
+                    review.check()
+                    submit.click()
+                    page.get_by_text("upload refused",exact=False).wait_for()
+                    review.uncheck()
+                    review.check()
+                    assert alert.is_visible() and "upload refused" in alert.inner_text()
+                    assert not app.tasks.list()
+                    print("tab import: review required, stale hints cleared, file and upload errors retained",flush=True)
+            finally:
+                http.shutdown()
+
+
 def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("--browser",type=Path,help="Chrome for Testing executable")
@@ -323,6 +381,7 @@ def main():
         fixtures = clips(folder)
         downloads(pw,folder,args.browser,fixtures)
         capture(pw,folder,args.browser,fixtures)
+        check_import_form(pw,folder,args.browser)
     print("PASS isolated Chrome checks")
 
 
