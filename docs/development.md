@@ -85,8 +85,8 @@ $packages | Format-Table file, bytes, sha256
 
 | 同一版本的产物 | 内容 |
 |---|---|
-| `media-transcriber-<版本>-源码.zip` | 应用、帮助、测试与构建脚本，含 `tools/installer.py` 和 `tools/installer.cs` |
-| `media-transcriber-<版本>-Windows-x64.zip` | 应用、帮助、私有 Python、启动脚本、图标和维护器 |
+| `media-transcriber-<版本>-源码.zip` | 应用、可选 Chrome 扩展、帮助、测试与构建脚本，含 `tools/installer.py` 和 `tools/installer.cs` |
+| `media-transcriber-<版本>-Windows-x64.zip` | 应用、可选 Chrome 扩展、帮助、私有 Python、启动脚本、图标和维护器 |
 | `media-transcriber-<版本>-Windows-x64-Setup.exe` | 用户级安装向导，嵌入本次生成的完整 Windows 便携 ZIP |
 
 两份 ZIP 按文件清单构建，内含 `SHA256.json`。三包均不打入个人配置、资料库、语音模型或其他按需下载的工具。应用版本来自 `app/video_learning/desk/version.json`。构建命令不创建标签或发布 Release。
