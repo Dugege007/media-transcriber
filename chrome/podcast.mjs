@@ -29,7 +29,7 @@ export function titleParts(name) {
   return {title,show}
 }
 
-// A local copy never grants access to its parent directory. Identify formats
+// Selecting a file never grants access to its parent directory. Identify formats
 // by header, not the MIME inferred by Windows from a possibly wrong suffix.
 export async function localAudioType(file) {
   if (!file || !audioSuffix(file.name) || file.size < 12) return ''
@@ -85,6 +85,50 @@ export function archivePath(show,title,ext) {
   const name = cleanName(titleParts(title).title,96)
   if (!folder || !name || !Object.hasOwn(types,ext)) return ''
   return '小宇宙/'+folder+'/'+name+'.'+ext
+}
+
+// Optional fallback for an already selected file. Never enumerate the library
+// or persist a handle. Only check the exact destination and its numbered copies.
+export async function writePodcastCopy(root,show,title,ext,file,signal) {
+  const [library,folder,filename] = archivePath(show,title,ext).split('/')
+  if (!filename || !file?.size) throw new AudioProblem('请核对音频和节目名称。')
+  if (root.name !== library) throw new AudioProblem('请选择「小宇宙」文件夹。没有写入文件。')
+  signal.throwIfAborted()
+  const dir = await root.getDirectoryHandle(folder,{create:true})
+  const dot = filename.lastIndexOf('.')
+  for (let i=0;i<100;i++) {
+    signal.throwIfAborted()
+    const name = i ? filename.slice(0,dot)+' ('+i+')'+filename.slice(dot) : filename
+    try {
+      await dir.getFileHandle(name)
+      continue
+    } catch (e) {
+      if (e.name === 'TypeMismatchError') continue
+      if (e.name !== 'NotFoundError') throw e
+    }
+    signal.throwIfAborted()
+    const handle = await dir.getFileHandle(name,{create:true})
+    const stream = await handle.createWritable({mode:'exclusive'})
+    try {
+      // A competing writer may have created the file since the first check.
+      if ((await handle.getFile()).size) {
+        await stream.abort()
+        continue
+      }
+      signal.throwIfAborted()
+      await stream.write(file)
+      if ((await handle.getFile()).size) throw new AudioProblem('同名文件已变化，已停止写入。')
+      signal.throwIfAborted()
+      await stream.close()
+    } catch (error) {
+      await stream.abort().catch(()=>{})
+      throw error
+    }
+    if ((await handle.getFile()).size !== file.size)
+      throw new AudioProblem('副本大小与原件不同。请保留原件并检查目标文件。')
+    return [library,folder,name].join('/')
+  }
+  throw new AudioProblem('同名文件过多，请修改单集标题后再试。')
 }
 
 // Also runs in the site's isolated world. Detached HTML is never inserted into

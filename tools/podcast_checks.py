@@ -88,6 +88,46 @@ def wait_until(page, condition):
     raise AssertionError("Timeout waiting for browser result")
 
 
+def folder_recovery(panel, original, expected, screens):
+    # No real user picker or directory. Exercise Chrome's actual directory and
+    # writable handles in origin-private storage, with the chooser substituted.
+    panel.evaluate("""async () => {
+        const fs = await navigator.storage.getDirectory()
+        window.library = await fs.getDirectoryHandle('小宇宙',{create:true})
+        window.choices = ['cancel','wrong','copy','copy']
+        window.showDirectoryPicker = async options => {
+          if (!navigator.userActivation.isActive || options.mode!=='readwrite' ||
+              options.startIn!=='downloads') throw Error('unexpected picker')
+          const choice = choices.shift()
+          if (choice==='cancel') throw new DOMException('cancel','AbortError')
+          return choice==='wrong' ? fs : library
+        }
+    }""")
+    button = panel.locator("#folderCopy:enabled")
+    for message in ("已取消选择","请选择「小宇宙」","已写入 小宇宙/午后故事/听风.m4a",
+                    "已写入 小宇宙/午后故事/听风 (1).m4a"):
+        button.click()
+        panel.locator("#folderStatus").filter(has_text=message).wait_for()
+    assert panel.evaluate("""async () => {
+        const dir = await library.getDirectoryHandle('午后故事')
+        const source = new Uint8Array(await document.getElementById('podcastFile').files[0].arrayBuffer())
+        for (const name of ['听风.m4a','听风 (1).m4a']) {
+          const file = await (await dir.getFileHandle(name)).getFile()
+          const copy = new Uint8Array(await file.arrayBuffer())
+          if (copy.length!==source.length || copy.some((b,i)=>b!==source[i])) return false
+        }
+        const fs = await navigator.storage.getDirectory()
+        for await (const key of fs.keys()) if (key!=='小宇宙') return false
+        return !choices.length
+    }""")
+    assert original.read_bytes() == expected
+    assert not panel.evaluate("chrome.downloads.onDeterminingFilename.hasListeners()")
+    if screens:
+        panel.locator("#folderStatus").scroll_into_view_if_needed()
+        panel.screenshot(path=screens/"folder-copy.png")
+    print("PASS mock picker: cancel, wrong folder, two byte-exact numbered copies in private storage")
+
+
 def exercise(ctx, worker, folder, fixtures, pages, screens):
     out = folder/"downloads"
     target = out/"小宇宙"/PODCAST
@@ -108,8 +148,25 @@ def exercise(ctx, worker, folder, fixtures, pages, screens):
         assert panel.locator("#cancelReceive").is_visible()
         assert panel.locator("#publicConsent").is_hidden()
         assert panel.locator("#published").is_enabled()
+        # Interleave an unnamed Blob of the same type from this extension.
+        # Chrome generates its own name. Only the exact target may be routed.
+        panel.evaluate("""() => {
+          const api = chrome.downloads
+          const original = api.download.bind(api)
+          api.download = async options => {
+            api.download = original
+            if (!api.onDeterminingFilename.hasListeners()) throw Error('no listener')
+            const url = URL.createObjectURL(new Blob(['separate'],{type:'audio/mp4'}))
+            await original({url,saveAs:false})
+            return original({...options,filename:'generic.m4a'})
+          }
+        }""")
         panel.locator("#published").click()
         saved(panel, target/(TITLE+".m4a"), fixtures[AUDIO][1])
+        wait_until(panel, lambda:any(out.glob("*.m4a")))
+        secondary, = out.glob("*.m4a")
+        assert secondary.read_bytes()==b"separate" and TITLE not in secondary.name
+        assert not (out/"generic.m4a").exists()
         assert pages["calls"] == [DETAIL, TRACK], pages["calls"]
         assert all(not (set(h)&{"cookie","authorization","referer"}) for h in pages["headers"])
         if screens:
@@ -157,6 +214,27 @@ def exercise(ctx, worker, folder, fixtures, pages, screens):
         if screens:
             panel.locator("#copyOption").scroll_into_view_if_needed()
             panel.screenshot(path=screens/"local-copy.png")
+        panel.locator("#episodeName").fill("听风")
+        # Feed just this operation a mismatching receipt. No absolute path
+        # from download history should appear in the panel.
+        panel.evaluate("""() => {
+            const api = chrome.downloads, original = api.search.bind(api)
+            api.search = async query => {
+              const [item] = await original(query)
+              if (item.state!=='complete') return [item]
+              api.search = original
+              document.getElementById('copyOption').open = false
+              return [{...item,filename:'/sensitive/folder/generic.m4a'}]
+            }
+        }""")
+        panel.locator("#saveCopy:enabled").click()
+        panel.locator("#podcastStatus").filter(has_text="名称或目录与预览不同").wait_for()
+        assert panel.locator("#copyOption").evaluate("e=>e.open")
+        assert panel.locator("#reveal").is_visible()
+        assert "sensitive" not in panel.locator("body").inner_text()
+        assert (path/"听风.m4a").read_bytes()==fixtures[AUDIO][1]
+        folder_recovery(panel,fake,fixtures[AUDIO][1],screens)
+        assert not (path/"听风 (1).m4a").exists()
         picker.set_input_files(folder/"talk.mp3")
         panel.locator("#episodeName").fill('夏天: 一/二')
         panel.locator("#saveCopy:enabled").click()

@@ -59,6 +59,8 @@ footer{padding:0 3px}
 #copyOption,#publicOption{padding-top:10px;border-top:1px solid var(--line);margin-top:10px}
 #podcastFile{width:100%;margin-bottom:6px}
 #copyPath{display:block;overflow-wrap:anywhere;font-weight:600;margin-bottom:10px}
-#fileHint:empty,#copyPath:empty{display:none}
+#fileHint:empty,#copyPath:empty,#folderStatus:empty{display:none}
+#folderOption p{margin:8px 0 0}
+#folderStatus{overflow-wrap:anywhere}
 #reveal{display:block}
 @media(max-width:380px){main{padding:12px}section{padding:12px}.item b{font-size:13px}}

@@ -1,4 +1,4 @@
-import {archivePath,audioSuffix,helperAudio,ORIGINS,PUBLIC_AUDIO,readEpisode,publicOffer,
+import {archivePath,audioSuffix,helperAudio,ORIGINS,PUBLIC_AUDIO,readEpisode,publicOffer,writePodcastCopy,
   titleParts,localAudioType,typedCopy,lookUpPublic,OFFICIAL} from './podcast.mjs'
 import {AudioProblem,fetchTrack,verifyTrack} from './audio.mjs'
 import {classify} from './candidates.mjs'
@@ -16,6 +16,18 @@ function status(message,warn=false) {
 export function podcastUI(tab) {
   let view, busy, revealId, selection
   const files = $('podcastFile')
+  const canPickFolder = typeof window.showDirectoryPicker === 'function'
+  function folderStatus(message,warn=false) {
+    $('folderStatus').textContent = message
+    $('folderStatus').classList.toggle('warn',warn)
+  }
+  function clearFile() {
+    selection = null
+    files.value = ''
+    $('fileName').hidden = true
+    $('fileHint').textContent = $('copyPath').textContent = ''
+    folderStatus('')
+  }
   const path = ext=>archivePath($('showName').value,$('episodeName').value,ext)
   const fileType = ()=>selection?.file === files.files[0] ? selection?.ext : ''
   function draw() {
@@ -32,6 +44,8 @@ export function podcastUI(tab) {
     $('published').disabled = (!!busy && !busy.waiting) || !preview ||
       !(view.direct || $('openRights').checked && view.data.url)
     $('saveCopy').disabled = !!busy || !preview || !ext
+    $('folderOption').hidden = !canPickFolder || !ext
+    $('folderCopy').disabled = $('saveCopy').disabled
     $('receive').hidden = !$('cancelReceive').hidden
     $('reveal').hidden = !Number.isInteger(revealId) || !!busy
   }
@@ -39,6 +53,7 @@ export function podcastUI(tab) {
     if (busy || !view) return
     if (event) view.edited = true
     revealId = null
+    folderStatus('')
     $('openRights').checked = false
     status('')
     draw()
@@ -104,13 +119,12 @@ export function podcastUI(tab) {
     busy = null
     if (previous) probe(previous,'clear').catch(()=>{})
     revealId = null
-    selection = null
+    clearFile()
     $('podcast').hidden = true
-    $('showName').value = $('episodeName').value = files.value = ''
-    $('sourceChoice').hidden = $('sourceChoice').disabled = $('fileName').hidden = true
+    $('showName').value = $('episodeName').value = ''
+    $('sourceChoice').hidden = $('sourceChoice').disabled = true
     $('fromPage').checked = $('fromPlayer').checked = false
     $('playerTitle').textContent = $('pageTitle').textContent = ''
-    $('fileHint').textContent = $('copyPath').textContent = ''
     $('copyOption').open = false
     $('official').removeAttribute('href')
     $('official').hidden = $('stopPublic').hidden = $('cancelReceive').hidden = true
@@ -190,7 +204,15 @@ export function podcastUI(tab) {
         const renamed = unique === expected[2] && parts[2]?.slice(0,suffix) === expected[2].slice(0,suffix)
         if (item.exists && parts[0] === expected[0] && parts[1] === expected[1] &&
             (parts[2] === expected[2] || renamed)) status('已保存至 '+parts.join('/'))
-        else status('Chrome 完成了下载，但路径与预览不同。请在下载列表核对。',true)
+        else if (!item.exists) status('Chrome 已完成下载，但找不到文件。请在下载列表核对。',true)
+        else {
+          // Do not offer a previous episode's selected file for this receipt.
+          if (!op.local) clearFile()
+          $('copyOption').open = true
+          const next = op.local ? '可用已选音频' : '点「在文件夹中显示」，再选刚下载的音频'
+          const retry = canPickFolder ? next+'，直接选「小宇宙」文件夹保存副本。' : '请点「在文件夹中显示」核对。'
+          status('文件已下载，名称或目录与预览不同。其他扩展可能改了名称。'+retry,true)
+        }
         return
       }
       await wait(450)
@@ -206,24 +228,34 @@ export function podcastUI(tab) {
       $('cancelReceive').hidden = true
     }
     const controller = new AbortController()
-    const op = busy = {view,controller,signal:controller.signal}
+    const folder = action === saveInFolder
+    const op = busy = {view,controller,signal:controller.signal,local:action === saveLocal}
     revealId = null
     draw()
-    status('正在确认下载权限…')
+    folderStatus(folder ? '请选择下载目录下的「小宇宙」…' : '')
+    status(folder ? '' : '正在确认下载权限…')
     // Must start inside the original button gesture. Keep the filename
     // listener out of the service worker and out of all idle panels.
-    const grant = grantedBefore ? Promise.resolve(true) : chrome.permissions.request(permissions)
-    op.done = grant.then(async granted=>{
+    async function requestAccess() {
+      if (folder) return window.showDirectoryPicker({id:'podcast-archive',startIn:'downloads',mode:'readwrite'})
+      return grantedBefore || chrome.permissions.request(permissions)
+    }
+    op.done = requestAccess().then(async granted=>{
       if (previous) await previous.done
       if (!live(op)) return
       if (!granted) return status('未获授权。没有接收下载或保存副本。',true)
       return navigator.locks.request('podcast-file',{ifAvailable:true},lock=>{
         if (!live(op)) return
-        if (!lock) return status('另一个窗口正在整理音频，请先结束那次操作。',true)
-        return action(op)
+        const report = folder ? folderStatus : status
+        if (!lock) return report('另一个窗口正在整理音频，请先结束那次操作。',true)
+        return action(op,granted)
       })
     }).catch(e=>{
-      if (live(op)) status(e instanceof AudioProblem ? e.message : '操作未完成。请检查权限、文件和下载列表。',true)
+      if (!live(op)) return
+      if (folder) {
+        if (e.name === 'AbortError' && !op.writing) return folderStatus('已取消选择，未写入文件。')
+        folderStatus(e instanceof AudioProblem ? e.message : '未能确认副本。请检查文件夹权限、剩余空间和目标文件。',true)
+      } else status(e instanceof AudioProblem ? e.message : '操作未完成。请检查权限、文件和下载列表。',true)
     }).finally(()=>{
       if (op !== busy) return
       busy = null
@@ -337,16 +369,40 @@ export function podcastUI(tab) {
     const filename = path(ext)
     if (!filename) throw new AudioProblem('请核对目录、标题和音频格式。')
     const url = URL.createObjectURL(blob)
+    const event = chrome.downloads.onDeterminingFilename
+    const detach = ()=>event.removeListener(nameOwn)
+    function nameOwn(item,suggest) {
+      // A competing listener can override downloads.download({filename}).
+      // Reaffirm only this panel's exact blob. Respond before detaching.
+      if (!live(op) || item.byExtensionId !== chrome.runtime.id || item.url !== url) return suggest()
+      suggest({filename,conflictAction:'uniquify'})
+      detach()
+    }
     try {
+      event.addListener(nameOwn)
+      op.signal.addEventListener('abort',detach,{once:true})
       status('正在保存，请勿关闭窗口…')
       const id = await chrome.downloads.download({url,filename,conflictAction:'uniquify',saveAs:false})
       await receipt(op,id,filename)
-    } finally {URL.revokeObjectURL(url)}
+    } finally {
+      op.signal.removeEventListener('abort',detach)
+      detach()
+      URL.revokeObjectURL(url)
+    }
   }
-  $('saveCopy').onclick = ()=>{
+  function saveLocal(op) {
     const file = files.files[0], ext = fileType()
-    if (file?.size && ext) run(op=>save(op,typedCopy(file,ext),ext))
+    if (file?.size && ext) return save(op,typedCopy(file,ext),ext)
   }
+  async function saveInFolder(op,root) {
+    op.writing = true
+    folderStatus('正在保存副本，请勿关闭窗口…')
+    const name = await writePodcastCopy(root,$('showName').value,$('episodeName').value,
+      fileType(),files.files[0],op.signal)
+    if (live(op)) folderStatus('已写入 '+name)
+  }
+  $('saveCopy').onclick = ()=>run(saveLocal)
+  $('folderCopy').onclick = ()=>run(saveInFolder)
   async function published(op) {
     const changed = new AudioProblem('单集或公开音频已变化，请刷新。')
     if (!await unchanged(op)) throw changed

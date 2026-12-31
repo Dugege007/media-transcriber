@@ -2,7 +2,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {archivePath,cleanName,helperAudio,HELPER_ID,localAudioType,lookUpPublic,
-  OFFICIAL,titleParts,typedCopy} from '../chrome/podcast.mjs'
+  OFFICIAL,titleParts,typedCopy,writePodcastCopy} from '../chrome/podcast.mjs'
 
 test('relative two-level Windows-safe folder and episode, including Unicode and long names',()=>{
   assert.equal(archivePath('午后故事','第 12 期：从 0 到 1','m4a'),'小宇宙/午后故事/第 12 期：从 0 到 1.m4a')
@@ -28,6 +28,68 @@ test('relative two-level Windows-safe folder and episode, including Unicode and 
   assert.equal(root,'小宇宙')
   assert.equal(show,'中'.repeat(47))
   assert.equal(episode,'文'.repeat(95)+'.flac')
+})
+
+test('folder fallback only creates a numbered sibling in the chosen podcast library',async()=>{
+  const calls = []
+  const out = new Map([['标题.mp3',new Blob(['old'])],['标题 (1).mp3',new Blob()]])
+  const root = {name:'小宇宙',async getDirectoryHandle(folder,opts){
+    assert.equal(folder,'试 - 听')
+    assert.equal(opts.create,true)
+    return {async getFileHandle(name,options) {
+      calls.push(name)
+      if (name==='标题 (2).mp3') throw new DOMException('directory','TypeMismatchError')
+      if (!out.has(name)) {
+        if (!options?.create) throw new DOMException('missing','NotFoundError')
+        out.set(name,new Blob([name==='标题 (3).mp3' ? 'competing file' : '']))
+      }
+      return {async getFile(){return out.get(name)}, async createWritable({mode}) {
+        assert.equal(mode,'exclusive')
+        assert.equal(options.create,true)
+        let pending
+        return {
+          async write(file){pending=file},async close(){out.set(name,pending)},
+          async abort(){pending=undefined}
+        }
+      }}
+    }}
+  }}
+  const controller = new AbortController()
+  const source = new Blob(['new'])
+  const save = (dir,ext='mp3')=>writePodcastCopy(dir,'../试/听','标题',ext,source,controller.signal)
+  await assert.rejects(save({...root,name:'Downloads'}),/小宇宙/)
+  await assert.rejects(save(root,'exe'),/音频/)
+  assert.deepEqual(calls,[])
+  assert.equal(await save(root),'小宇宙/试 - 听/标题 (4).mp3')
+  assert.deepEqual(await Promise.all([...out.values()].map(item=>item.text())),['old','','competing file','new'])
+  controller.abort()
+  await assert.rejects(save(root),{name:'AbortError'})
+  assert.equal(out.size,4)
+})
+
+test('failed or aborted direct writes never commit a partially written file',async()=>{
+  for (const reason of ['quota','abort','replaced']) {
+    const controller = new AbortController()
+    let aborted = 0,closed = 0,file = new Blob()
+    const root = {name:'小宇宙',getDirectoryHandle(){return {
+      getFileHandle(name,options) {
+        if (!options) throw new DOMException('missing','NotFoundError')
+        return {getFile:()=>file,createWritable:()=>({
+          async write(){
+            if (reason==='quota') throw new DOMException('full','QuotaExceededError')
+            if (reason==='abort') controller.abort()
+            if (reason==='replaced') file = new Blob(['other'])
+          },
+          async close(){closed++},async abort(){aborted++}
+        })}
+      }
+    }}}
+    const attempt = writePodcastCopy(root,'节目','单集','m4a',new Blob(['audio']),controller.signal)
+    await assert.rejects(attempt,reason==='replaced' ? /已变化/ :
+      {name:reason==='quota' ? 'QuotaExceededError' : 'AbortError'})
+    assert.equal(aborted,1)
+    assert.equal(closed,0)
+  }
 })
 
 test('preserve issue and subtitle, infer only conventional podcast prefixes',()=>{

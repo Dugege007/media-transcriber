@@ -53,7 +53,9 @@ python -B -X utf8 tools/podcast_checks.py
 
 播客检查使用临时下载目录。验证光锥详情、播放器、单集切换、暂停、标签切换、超时、未授权、同名保护、错误后缀、公开单集核对以及试听拒绝。可给第三条命令指定 `--screens` 保存合成样本界面。固定测试无需第三方下载器，交接联调需另用全新配置及获准使用的下载器和合成素材。
 
-`chrome/podcast.mjs` 只按受支持的页面结构提取名称和公开编号。播放器地址留在隔离环境内。官网路径只允许规范单集链接、对应播客的静态音频地址和符合限制的独立音轨。`chrome/podcast-ui.mjs` 只在等待时绑定 [onDeterminingFilename](https://developer.chrome.com/docs/extensions/reference/api/downloads#event-onDeterminingFilename)，用同源窗口锁限制一次接收一份，明确区分建议名称与浏览器完成保存。下载器报告的文件名可能是随机串，甚至空建议也可能改变其原名，禁止在后台常驻监听。
+`chrome/podcast.mjs` 只按受支持的页面结构提取名称和公开编号。播放器地址留在隔离环境内。官网路径只允许规范单集链接、对应播客的静态音频地址和符合限制的独立音轨。`chrome/podcast-ui.mjs` 用同源窗口锁限制一次接收一份，按实际保存路径核对结果。只在接收下一份音频或为自己创建的确切 Blob 命名时绑定 [onDeterminingFilename](https://developer.chrome.com/docs/extensions/reference/api/downloads#event-onDeterminingFilename)。先答复再解绑，不在后台常驻。下载器报告的文件名可能是随机串，甚至空建议也可能改变其原名。
+
+多扩展联调要调换首次安装顺序，记录原始音频字节、最终路径、命名冲突提示和下一次普通下载。自动化检查还会插入同扩展的无关下载、模拟不同的下载回执，并用临时浏览器私有存储检查[文件夹写入](https://developer.chrome.com/docs/capabilities/web-apis/file-system-access)。只有用户点击专门按钮时才请求文件夹，拒绝选错的目录。检查目标文件是否存在，同名另存。测试用的目录选择器替身不验证真实授权对话框。
 
 测试不接触个人浏览器。另行实测公开来源、真实设备、不同声音的串音对照与一小时录音。不要把模拟停顿写成电脑真实休眠。
 
