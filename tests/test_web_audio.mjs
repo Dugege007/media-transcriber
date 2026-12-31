@@ -5,6 +5,7 @@ import {readFileSync} from 'node:fs'
 import {candidates,classify,observed,sourceFor} from '../chrome/candidates.mjs'
 import {AudioProblem,MAX_BYTES,fetchTrack,inspect,durationOK,readSeconds,verifyTrack} from '../chrome/audio.mjs'
 import {limit} from '../chrome/take.mjs'
+import {OFFICIAL,PUBLIC_AUDIO} from '../chrome/podcast.mjs'
 
 const read = name => JSON.parse(readFileSync(new URL('../chrome/'+name,import.meta.url),'utf8'))
 const sites = read('sources.json')
@@ -39,10 +40,14 @@ test('permissions are narrow, optional origins exactly cover the table',() => {
   const manifest = read('manifest.json')
   assert.equal(manifest.manifest_version,3)
   assert.deepEqual(manifest.permissions.slice().sort(),['activeTab','offscreen','scripting','tabCapture'])
-  assert.deepEqual(manifest.optional_permissions,['webRequest'])
+  assert.deepEqual(manifest.optional_permissions,['webRequest','downloads'])
   for (const field of ['host_permissions','content_scripts','externally_connectable','web_accessible_resources'])
     assert.equal(manifest[field],undefined)
   const origins = new Set(Object.keys(sites))
+  assert.deepEqual(Object.keys(PUBLIC_AUDIO.audio),['media.xyzcdn.net'])
+  assert.equal(OFFICIAL,'https://www.xiaoyuzhoufm.com')
+  origins.add(new URL(OFFICIAL).hostname)
+  origins.add('media.xyzcdn.net')
   for (const {audio} of Object.values(sites))
     for (const host of Object.keys(audio)) origins.add(host)
   assert.deepEqual(manifest.optional_host_permissions.slice().sort(),

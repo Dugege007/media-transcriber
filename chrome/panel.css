@@ -41,4 +41,24 @@ progress{height:7px;accent-color:var(--accent)}
 #replay{margin:2px 0 12px}
 #take[data-mode=live]{border-color:#c6746e}
 footer{padding:0 3px}
+#basisName{color:var(--accent);font-size:12px}
+.names{display:grid;gap:8px;margin-top:10px}
+.names label{display:grid;gap:3px;min-width:0;color:var(--muted);font-size:13px}
+.names input{width:100%;min-width:0;color:var(--ink);font-size:14px}
+#sourceChoice{border:none;margin:10px 0 0;padding:0;min-width:0}
+#sourceChoice legend{color:var(--warm);font-size:13px;padding:0}
+#sourceChoice label{display:flex;gap:6px;cursor:pointer;margin-top:6px;font-size:12px;color:var(--muted)}
+#sourceChoice b{display:block;overflow-wrap:anywhere;font-size:14px;color:var(--ink)}
+.destination{padding:10px 12px;border-radius:10px;background:var(--soft);margin:12px 0}
+#route{display:block;overflow-wrap:anywhere;line-height:1.45;font-weight:600}
+#receive,#cancelReceive{width:100%}
+#podcastStatus{margin:8px 0 0}
+#podcastStatus:empty{display:none}
+.policy{font-size:12px}
+#official,summary{color:var(--accent);cursor:pointer;font-size:13px;font-weight:600}
+#copyOption,#publicOption{padding-top:10px;border-top:1px solid var(--line);margin-top:10px}
+#podcastFile{width:100%;margin-bottom:6px}
+#copyPath{display:block;overflow-wrap:anywhere;font-weight:600;margin-bottom:10px}
+#fileHint:empty,#copyPath:empty{display:none}
+#reveal{display:block}
 @media(max-width:380px){main{padding:12px}section{padding:12px}.item b{font-size:13px}}

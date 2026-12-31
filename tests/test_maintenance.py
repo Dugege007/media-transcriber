@@ -79,6 +79,35 @@ class Maintenance(Sandbox):
         with self.assertRaisesRegex(Problem,"扩展"):
             m.verify_app(self.package)
 
+    def test_upgrade_only_accepts_complete_old_extension_with_its_original_receipt(self):
+        manifest = self.package/"SHA256.json"
+        files = read(manifest)
+        for name in m.CHROME_060:
+            save(self.package/name, b"old chrome fixture")
+            files[name] = fingerprint(self.package/name)
+        save(manifest, files)
+        with patch.object(m, "VERSION", "0.6.0"), patch.object(m, "CHROME", m.CHROME_060):
+            self.install()
+        before = read(self.dest/m.RECEIPT)
+        m.verify_app(self.dest, before)
+        with self.assertRaisesRegex(Problem, "扩展"):
+            m.verify_app(self.package)
+        with self.assertRaisesRegex(Problem, "扩展"):
+            m.verify_app(self.dest, dict(before, version="0.5.1"))
+        with self.assertRaisesRegex(Problem, "清单已变化"):
+            m.verify_app(self.dest, dict(before, manifest="0"*64))
+        save(self.library/"keep.wav", b"original")
+        for name in m.CHROME:
+            save(self.package/name, b"current chrome fixture")
+            files[name] = fingerprint(self.package/name)
+        save(manifest, files)
+        self.install()
+        after = read(self.dest/m.RECEIPT)
+        self.assertEqual(after["version"], m.VERSION)
+        self.assertEqual((self.library/"keep.wav").read_bytes(), b"original")
+        self.assertEqual((self.dest/"chrome/podcast.mjs").read_bytes(), b"current chrome fixture")
+        m.verify_app(self.dest, after)
+
     def test_retains_unknown_contents_and_shared_settings(self):
         self.install()
         save(self.state/"preferences.json", {"tutorial": "local"})

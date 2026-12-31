@@ -44,11 +44,16 @@ python -B -X utf8 tools/smoke.py
 在独立开发环境补做以下检查。第一条使用 Node.js 的内建测试工具。第二条使用 Python Playwright 以及支持扩展测试接口的 Chrome for Testing，另需 FFmpeg、FFprobe 和可用的 VP8、Opus、AAC、MP3 编码器。可用 `--browser` 指定测试用浏览器可执行文件，缺省使用 Playwright 的完整 Chromium。
 
 ```powershell
-node --test tests/test_web_audio.mjs
+node --test tests/test_web_audio.mjs tests/test_podcast.mjs
 python -B -X utf8 tools/browser_checks.py
+python -B -X utf8 tools/podcast_checks.py
 ```
 
 浏览器检查使用临时配置、合成信号和本地拦截的网页响应。下载样例在临时副本预授清单列出的域名，拒绝提示与时钟跳变分别模拟。录音、关闭面板、切换标签、换源、重启回读和中断恢复使用独立测试配置。导入表单在空白工作台中模拟 FFmpeg 就绪和上传失败，检查换文件后重新确认、已解决的提示消失、其他错误仍可见。这个用例不提交转写任务。
+
+播客检查使用临时下载目录。验证光锥详情、播放器、单集切换、暂停、标签切换、超时、未授权、同名保护、错误后缀、公开单集核对以及试听拒绝。可给第三条命令指定 `--screens` 保存合成样本界面。固定测试无需第三方下载器，交接联调需另用全新配置及获准使用的下载器和合成素材。
+
+`chrome/podcast.mjs` 只按受支持的页面结构提取名称和公开编号。播放器地址留在隔离环境内。官网路径只允许规范单集链接、对应播客的静态音频地址和符合限制的独立音轨。`chrome/podcast-ui.mjs` 只在等待时绑定 [onDeterminingFilename](https://developer.chrome.com/docs/extensions/reference/api/downloads#event-onDeterminingFilename)，用同源窗口锁限制一次接收一份，明确区分建议名称与浏览器完成保存。下载器报告的文件名可能是随机串，甚至空建议也可能改变其原名，禁止在后台常驻监听。
 
 测试不接触个人浏览器。另行实测公开来源、真实设备、不同声音的串音对照与一小时录音。不要把模拟停顿写成电脑真实休眠。
 

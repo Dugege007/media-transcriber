@@ -17,9 +17,10 @@ REGISTRY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\MediaTranscribe
 GROUPS = ("ffmpeg", "downloader", "whisper", "speakers", "tiny", "base", "small")
 DEFAULTS = ("app", "tools", "models", "cache", "settings", "integrations")
 VERSION = read(Path(__file__).with_name("version.json"))["version"]
-CHROME = {"chrome/"+name for name in (
+CHROME_060 = {"chrome/"+name for name in (
     "manifest.json sources.json open.js panel.html panel.css panel.mjs candidates.mjs audio.mjs "
     "guard.mjs capture.html capture.mjs take.mjs take-ui.mjs").split()}
+CHROME = CHROME_060 | {"chrome/podcast.mjs", "chrome/podcast-ui.mjs"}
 
 
 def actual(path):
@@ -148,7 +149,8 @@ def verify_app(root, row=None, repair=False):
         require(fingerprint(manifest) == row["manifest"], "原安装文件清单已变化")
     entries = read(manifest)
     extension = {k for k in entries if k.startswith("chrome/")}
-    require(not extension or extension == CHROME, "浏览器扩展文件与清单不符")
+    legacy = row and row.get("version") == "0.6.0" and extension == CHROME_060
+    require(not extension or extension == CHROME or legacy, "浏览器扩展文件与清单不符")
     require({"app/studio.py", MANAGER, "runtime/pythonw.exe", "app/maintenance.py"} <= entries.keys()
             and all(k in CHROME or k.startswith(("app/", "docs/", "runtime/")) or
                     k in (MANAGER, "README.md", "CHANGELOG.md", "media-transcriber.ico",

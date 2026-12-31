@@ -37,7 +37,7 @@ function mp3(a) {
 
 // A conservative ISO BMFF subset: one self-contained AAC track, one mdat.
 // No movie fragments, encrypted samples, URLs, playlists or alternate tracks.
-function m4a(a) {
+function m4a(a, mediaData) {
   const view = new DataView(a.buffer,a.byteOffset,a.byteLength)
   const uint = pos => view.getUint32(pos)
   function boxes(parent, offset=0) {
@@ -58,8 +58,8 @@ function m4a(a) {
     return hits[0]
   }
   const root = boxes({start:0,end:a.length})
-  require(root[0]?.type === 'ftyp')
-  const data = one(root,'mdat',1)
+  require(mediaData ? root.length === 1 && root[0].type === 'moov' : root[0]?.type === 'ftyp')
+  const data = mediaData || one(root,'mdat',1)
   const movie = boxes(one(root,'moov'))
   const track = boxes(one(movie,'trak'))
   const media = boxes(one(track,'mdia'))
@@ -94,6 +94,29 @@ function m4a(a) {
     previous = at
   }
   return duration/timescale
+}
+
+// Files chosen for a local copy may have an incorrect suffix. Reuse the
+// container checks without reading the AAC payload or allocating a second
+// full-size buffer. Offsets in stco still refer to the original file.
+export async function inspectLocalM4a(file) {
+  let movie, data, count = 0
+  for (let at=0;at<file.size;) {
+    require(++count <= 256 && at+8 <= file.size)
+    const head = new Uint8Array(await file.slice(at,at+8).arrayBuffer())
+    const length = new DataView(head.buffer).getUint32(0), type = ascii(head,4,4)
+    require(length >= 8 && at+length <= file.size && (at || type === 'ftyp'))
+    if (type === 'mdat') {
+      require(!data && length > 8)
+      data = {start:at+8,end:at+length}
+    } else if (type === 'moov') {
+      require(!movie && length <= 16*1024*1024)
+      movie = file.slice(at,at+length)
+    } else require(['ftyp','free','skip','wide'].includes(type))
+    at += length
+  }
+  require(movie && data)
+  return m4a(new Uint8Array(await movie.arrayBuffer()),data)
 }
 
 export function inspect(bytes, ext) {

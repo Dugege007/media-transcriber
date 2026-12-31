@@ -12,6 +12,40 @@
       <div><span class="brand">音视频转写助手</span><h1>网页音轨</h1></div>
       <button id="scan" disabled>刷新候选</button>
     </header>
+    <section id="podcast" aria-labelledby="podcast-title" hidden>
+      <div class="line"><h2 id="podcast-title">小宇宙归档</h2><span id="basisName"></span></div>
+      <fieldset id="sourceChoice" hidden disabled>
+        <legend>播放器与详情不同，请选要保存的单集</legend>
+        <label><input type="radio" name="episodeSource" id="fromPlayer"><span>播放器<b id="playerTitle"></b></span></label>
+        <label><input type="radio" name="episodeSource" id="fromPage"><span>详情页<b id="pageTitle"></b></span></label>
+      </fieldset>
+      <div class="names">
+        <label>播客名<input id="showName" autocomplete="off" maxlength="160" placeholder="用作子文件夹"></label>
+        <label>单集标题<input id="episodeName" autocomplete="off" maxlength="260" placeholder="保留期号，不用加后缀"></label>
+      </div>
+      <div class="destination"><small>Chrome 下载目录 · 保留音频格式</small><output id="route"></output></div>
+      <button id="receive" class="primary" disabled>接收 Video DownloadHelper 的下一份音频</button>
+      <button id="cancelReceive" hidden>停止等待</button>
+      <p id="podcastStatus" role="status"></p>
+      <button id="reveal" class="link" hidden>在文件夹中显示</button>
+      <p class="policy">下载助手未提供文件对应的集次。等待时只下载这一集，保持本窗口打开。仅保存有权下载的音频。</p>
+      <div id="publicOption" hidden>
+        <label class="check" id="publicConsent"><input type="checkbox" id="openRights">已确认本集公开并获准下载</label>
+        <button id="published" disabled>直接下载官网公开音频</button>
+        <button class="link" id="stopPublic" hidden>取消读取</button>
+        <p class="policy" id="publicHint">仅核对官网公开单集与音频，不使用登录账号。</p>
+      </div>
+      <a id="official" target="_blank" rel="noreferrer noopener" hidden>到小宇宙官网核对这一集 ↗</a>
+      <details id="copyOption">
+        <summary>整理已经下载的音频</summary>
+        <p>选一个文件，按上方名称另存副本。原件保持不动。</p>
+        <input type="file" id="podcastFile" accept=".mp3,.m4a,.aac,.flac,.wav,.ogg,.opus">
+        <button class="link" id="fileName" hidden>按原文件名填写</button>
+        <p id="fileHint" role="status"></p>
+        <output id="copyPath"></output>
+        <button id="saveCopy" disabled>保存命名副本</button>
+      </details>
+    </section>
     <section id="take" aria-labelledby="take-title" hidden>
       <div class="line">
         <h2 id="take-title">录制当前标签页</h2>
@@ -73,7 +107,7 @@
     </section>
     <footer>
       <p>仅下载独立 MP3 或 M4A。标签页录音实时进行，保存为待核片段。单文件最多 256 MiB。受限内容请使用获准的文件。</p>
-      <button class="link" id="revoke">撤销网站和观察权限</button>
+      <button class="link" id="revoke">撤销网站、观察和下载权限</button>
     </footer>
   </main>
   <script type="module" src="panel.mjs"></script>

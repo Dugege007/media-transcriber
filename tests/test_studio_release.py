@@ -42,6 +42,8 @@ class Release(Sandbox):
                                     if p.is_file()})
             self.assertIn("tools/browser_checks.py",hashes)
             self.assertIn("tests/test_web_audio.mjs",hashes)
+            self.assertIn("tools/podcast_checks.py",hashes)
+            self.assertIn("tests/test_podcast.mjs",hashes)
             self.assertEqual(json.loads(archive.read(prefix+"chrome/manifest.json"))["version"],bundle.VERSION)
             self.assertNotIn("app/video_learning/transport.py",hashes)
             self.assertNotIn("app/video_learning/library.py",hashes)

@@ -2,12 +2,14 @@ import {candidates, observed, readPage, sourceFor} from './candidates.mjs'
 import {AudioProblem, durationOK, readSeconds, fetchTrack, verifyTrack} from './audio.mjs'
 import {guard} from './guard.mjs'
 import {takeUI} from './take-ui.mjs'
+import {podcastUI} from './podcast-ui.mjs'
 
 const $ = id => document.getElementById(id)
 const launch = /^#(\d+)\/([a-f0-9-]{32,36})$/i.exec(location.hash)
 const tab = launch ? Number(launch[1]) : -1
 history.replaceState(null, '', location.pathname)
 const take = takeUI(tab)
+const podcast = podcastUI(tab)
 const sites = await (await fetch('sources.json')).json()
 let scope, selected, observer, timer, ended = false, extra = []
 let job, result
@@ -38,6 +40,7 @@ function reset() {
   $('choice').hidden = $('result').hidden = true
 }
 function invalidate(text) {
+  podcast.clear()
   take.scope(null,null)
   ended = true
   stopWatch()
@@ -111,7 +114,8 @@ function show() {
     (scope.limited ? '已达到检查上限。' : ''))
 }
 
-async function scan() {
+async function scan(initial=false) {
+  podcast.clear()
   $('scan').disabled = true
   take.scope(null,null)
   stopWatch()
@@ -126,9 +130,12 @@ async function scan() {
     })
     if (ended || result.documentId !== scope.documentId || result.frameId !== 0) throw Error()
     take.scope(scope.documentId,result.result,ticket)
+    const archive = await podcast.open(scope,initial)
+    if (ended) return
     $('scan').disabled = false
     if (!scope.source) {
       $('page').textContent = new URL(scope.origin).hostname
+      if (archive) return note('归档只负责命名和分类，不判断是否已购买或已取得整期。')
       if (result.result === 'restricted') return note('仅使用获准的官方导出或本地文件。')
       return note(scope.video ?
         '此页没有已支持的独立音轨。可在上方录制获准的标签页声音。导入完整视频会同时传输画面和声音。' :
@@ -176,7 +183,7 @@ async function watch() {
   }
 }
 $('watch').onclick = watch
-$('scan').onclick = scan
+$('scan').onclick = ()=>scan()
 $('revoke').onclick = async () => {
   invalidate('已结束检查。')
   try {
@@ -314,4 +321,4 @@ $('get').onclick = async () => {
     }
   }
 }
-await scan()
+await scan(true)

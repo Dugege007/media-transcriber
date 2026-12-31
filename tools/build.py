@@ -29,10 +29,10 @@ DESK += ["recorder", "recording_notes", "wasapi", "programme", "player", "local_
 DESK += ["record_store", "smart_recorder", "wave_match", "record_edit", "record_delivery"]
 STATIC += ["recorder.js", "recorder.css", "smart-recording.js", "record-review.js"]
 CHROME = ("manifest.json sources.json open.js panel.html panel.css panel.mjs candidates.mjs audio.mjs "
-          "guard.mjs capture.html capture.mjs take.mjs take-ui.mjs").split()
+          "guard.mjs capture.html capture.mjs take.mjs take-ui.mjs podcast.mjs podcast-ui.mjs").split()
 TESTS += ("test_recorder.py", "test_recording_notes.py", "test_wasapi.py", "test_programme.py")
 TESTS += ("test_smart_recorder.py", "test_record_edit.py", "test_record_delivery.py", "test_player.py")
-TESTS += ("test_local_clock.py", "test_tab_audio.py", "test_web_audio.mjs")
+TESTS += ("test_local_clock.py", "test_tab_audio.py", "test_web_audio.mjs", "test_podcast.mjs")
 VERSION = json.loads((APP / "video_learning/desk/version.json").read_text(encoding="utf-8"))["version"]
 PREFIX = "media-transcriber-" + VERSION
 
@@ -152,7 +152,8 @@ def build(out, runtime_file=None, commit=None):
     base=sources()
     source=base.copy()
     source.update({p:source_file(ROOT/p,ROOT) for p in
-                   ("tools/build.py","tools/smoke.py","tools/browser_checks.py","tools/installer.py","tools/installer.cs",
+                   ("tools/build.py","tools/smoke.py","tools/browser_checks.py","tools/podcast_checks.py",
+                    "tools/installer.py","tools/installer.cs",
                     "tools/player.py","tools/player.cs","tools/clocks.cs","tools/clock_samples.cs")})
     source.update({"tests/"+f: source_file(ROOT/"tests"/f, ROOT) for f in TESTS})
     results=[archive(out,PREFIX+"-源码",source)]
