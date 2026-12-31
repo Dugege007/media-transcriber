@@ -262,3 +262,94 @@ class Maintenance(Sandbox):
             m.install(self.package, self.dest, self.state, self.library, commit)
             self.assertEqual(records[m.REGISTRY]["ReceiptDigest"][0], fingerprint(self.dest/m.RECEIPT))
             self.assertEqual((desktop/"音视频转写助手.lnk").read_bytes(), b"mock")
+
+    def activation_fault(self, codes):
+        rename = Path.rename
+        def inject(source, target):
+            if source.name.startswith(".mt-stage-") and target == self.dest and codes:
+                error = PermissionError("simulated stage in use")
+                error.winerror = codes.pop(0)
+                raise error
+            return rename(source, target)
+        return patch.object(Path, "rename", inject)
+
+    def test_staged_rename_retries_short_windows_denials_during_install_and_upgrade(self):
+        for code in (5, 32):
+            with self.activation_fault([code]), patch.object(m, "sleep") as delay:
+                self.install()
+                delay.assert_called_once_with(.05)
+                m.verify_app(self.dest, m.receipt(self.dest))
+
+    def test_staged_rename_gives_up_and_rolls_back_without_replacing_user_files(self):
+        self.install()
+        old = m.receipt(self.dest)
+        save(self.library/"old.wav", b"old")
+        for code, pauses in ((5, 4), (3, 0)):
+            with self.activation_fault([code]*10), patch.object(m, "sleep") as delay:
+                with self.assertRaises(PermissionError):
+                    self.install()
+                self.assertEqual(delay.call_count, pauses)
+            self.assertEqual(m.receipt(self.dest), old)
+            m.verify_app(self.dest, old)
+            self.assertEqual((self.library/"old.wav").read_bytes(), b"old")
+
+    def test_changed_stage_is_not_published_after_a_denial(self):
+        self.install()
+        old = m.receipt(self.dest)
+        def alter(_):
+            stage, = self.root.glob(".mt-stage-*")
+            save(stage/"app/studio.py", b"changed")
+        with self.activation_fault([5]), patch.object(m, "sleep", side_effect=alter):
+            with self.assertRaisesRegex(Problem, "已修改"):
+                self.install()
+        self.assertEqual(m.receipt(self.dest), old)
+        m.verify_app(self.dest, old)
+
+    def test_missing_stage_still_restores_previous_installation(self):
+        self.install()
+        old = m.receipt(self.dest)
+        def remove_from_staging(_):
+            stage, = self.root.glob(".mt-stage-*")
+            stage.rename(self.root/"interrupted")
+        with self.activation_fault([5]), patch.object(m, "sleep", side_effect=remove_from_staging):
+            with self.assertRaises((FileNotFoundError, Problem)):
+                self.install()
+        self.assertEqual(m.receipt(self.dest), old)
+        m.verify_app(self.dest, old)
+
+    def test_no_retry_into_a_newly_occupied_target(self):
+        def competing(_):
+            save(self.dest/"other.txt", b"keep")
+        with self.activation_fault([5]), patch.object(m, "sleep", side_effect=competing):
+            with self.assertRaisesRegex(Problem, "目录"):
+                self.install()
+        self.assertEqual((self.dest/"other.txt").read_bytes(), b"keep")
+        self.assertFalse(self.reg)
+
+    def test_retry_rejects_a_rewritten_receipt(self):
+        self.install()
+        old = m.receipt(self.dest)
+        def alter(_):
+            stage, = self.root.glob(".mt-stage-*")
+            save(stage/m.RECEIPT, {"version": "other"})
+        with self.activation_fault([5]), patch.object(m, "sleep", side_effect=alter):
+            with self.assertRaisesRegex(Problem, "收据已变化"):
+                self.install()
+        self.assertEqual(m.receipt(self.dest), old)
+        m.verify_app(self.dest, old)
+
+    def test_rollback_does_not_activate_a_replaced_backup(self):
+        self.install()
+        old = m.receipt(self.dest)
+        saved = self.root/"old-app"
+        def swap(_):
+            backup, = self.root.glob(".mt-before-*")
+            backup.rename(saved)
+            save(backup/"unknown.txt", b"other")
+            stage, = self.root.glob(".mt-stage-*")
+            save(stage/"app/studio.py", b"changed")
+        with self.activation_fault([5]), patch.object(m, "sleep", side_effect=swap):
+            with self.assertRaisesRegex(Problem, "备份目录已变化"):
+                self.install()
+        self.assertFalse(self.dest.exists())
+        m.verify_app(saved, old)

@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import shutil
 import stat
+from time import sleep
 from uuid import uuid4
 
 from .. import jobs
@@ -176,6 +177,24 @@ def idle(home, state):
         yield library_lock
 
 
+def activate_stage(stage, root, row, expected):
+    """Retry only the final non-overwriting rename, never registration."""
+    pauses = iter((.05, .1, .2, .4))
+    while True:
+        try:
+            stage.rename(root)
+            return
+        except OSError as exc:
+            pause = next(pauses, None)
+            if getattr(exc, "winerror", None) not in (5, 32) or pause is None:
+                raise
+        sleep(pause)
+        require(identity(stage) == expected and not os.path.lexists(root),
+                "安装目录已变化，已停止重试")
+        verify_app(stage, row)
+        require(fingerprint(stage/RECEIPT) == digest(encoded(row)), "安装收据已变化，已停止重试")
+
+
 def install(source, root, state, home, register):
     source, root, state, home = map(actual, (source, root, state, home))
     require(not any(overlap(x, y) for x, y in ((root, state), (root, home), (state, home), (root, source))),
@@ -220,6 +239,7 @@ def install(source, root, state, home, register):
                    links=previous.get("links", {}) if previous else {},
                    version=VERSION, manifest=fingerprint(stage/"SHA256.json"))
         created = []
+        backed_up = activated = False
         try:
             for key, folder in (("privateState", state), ("privateHome", home)):
                 if folder.exists():
@@ -229,14 +249,24 @@ def install(source, root, state, home, register):
                     row[key] = identity(folder)
                     created.append((folder, row[key]))
             save(stage/RECEIPT, row)
+            stage_id = identity(stage)
             if old:
+                old_id = identity(root)
                 root.rename(backup)
-            stage.rename(root)
+                backed_up = True
+            activate_stage(stage, root, row, stage_id)
+            activated = True
             register(root, row)
         except Exception:
-            if not stage.exists():
+            # A missing stage can also be an external change. Only move a
+            # directory back when this installation actually put it there.
+            if activated:
+                require(identity(root) == stage_id and not os.path.lexists(stage),
+                        "程序目录已变化，未移动现有内容，请核对备份")
                 root.rename(stage)
-            if backup.exists():
+            if backed_up:
+                require(not os.path.lexists(root), "安装目录已被占用，原程序仍在备份目录")
+                require(identity(backup) == old_id, "备份目录已变化，未移动现有内容")
                 backup.rename(root)
             for folder, same in created:
                 if identity(folder) == same and not any(folder.iterdir()):
