@@ -76,11 +76,31 @@ const recorder = (() => {
   }
   handlers.recAgain=()=>setup()
   handlers.recQueue=async()=>{shutdownModal();await queued()}
+  const wechatProcess=select=>/^(?:正在播放 · )?(WeChatAppEx|Weixin|WeChat)\.exe（PID \d+）$/i.exec(select.selectedOptions[0]?.textContent||'')
+  function sourceAdvice() {
+    const select=$('#recTarget'), tip=$('#recSourceAdvice')
+    if(!select || !tip)return
+    const match=wechatProcess(select)
+    tip.hidden=!match || !select.value || select.disabled
+    if(tip.hidden)return
+    const mini=match[1].toLowerCase()==='wechatappex'
+    $('#recSourceText').textContent=(mini?'小程序可能共用此进程。':'微信主进程可能同时录入消息提示。小程序播放时，可刷新查找正在发声的 WeChatAppEx.exe。')+
+      '请先排除其他声音，试录回听。换集或重开后需重新核对。'
+    $('#recTrial').hidden=$('#recLimit').value==='20' || $('#smEnabled').disabled
+  }
+  handlers.recTrial=()=>{
+    const limit=$('#recLimit')
+    limit.value='20'
+    limit.onchange()
+  }
   handlers.recSources=async()=>{
-    const select=$('#recTarget'), start=$('#accept'), previous=select.value
+    const select=$('#recTarget'), start=$('#accept')
+    // A shared process can keep its PID while the programme changes.
+    const previous=wechatProcess(select)?'':select.value
     select.onchange?.()
     $('#message').hidden=true
     select.disabled=start.disabled=true
+    sourceAdvice()
     select.innerHTML=option('','正在查找应用…')
     try {
       const {targets}=await api('recordSources')
@@ -88,6 +108,7 @@ const recorder = (() => {
       select.innerHTML=option('',targets.length?'请选择正在播放的应用':'请先播放声音，然后刷新列表')+
         targets.map(t=>option(t.id,t.label,previous)).join('')
       select.disabled=start.disabled=!targets.length
+      sourceAdvice()
     }catch(err){
       if(!select.isConnected)return
       select.innerHTML=option('','暂时无法获取应用')
@@ -106,7 +127,9 @@ const recorder = (() => {
       ${smartRecording.chooser(replay)}
       <div class="stack tight"><div class="between"><label for="recTarget"><b>录制应用</b></label>${linkBtn('recSources','刷新列表')}</div>
         <select id="recTarget" autofocus required></select>
-        <small>仅录所选应用及子进程，可能含其他窗口的声音。请只录有权使用的内容。</small></div>
+        <small>仅录所选应用及子进程，可能含其他窗口的声音。请只录有权使用的内容。</small>
+        <div class="notice" id="recSourceAdvice" hidden role="status"><span id="recSourceText"></span>
+          <button id="recTrial" type="button" class="textbtn" data-op="recTrial">设为 20 秒试录</button></div></div>
       <div class="fieldgrid">
         ${field('录音名称','<input id="recTitle" maxlength="50" placeholder="留空自动命名">')}
         ${field('定时停止',`<select id="recLimit">${choices(limits,0)}</select>`)}
@@ -135,7 +158,11 @@ const recorder = (() => {
             series:mode==='save'?'':$('#recSeries').value}})
       })
     smartRecording.prepare(replay)
-    $('#recLimit').onchange=()=>{$('#recCustom').hidden=$('#recCustom').disabled=$('#recLimit').value!=='custom'}
+    $('#recTarget').addEventListener('change',sourceAdvice)
+    $('#recLimit').onchange=()=>{
+      $('#recCustom').hidden=$('#recCustom').disabled=$('#recLimit').value!=='custom'
+      sourceAdvice()
+    }
     $('#recMode').onchange=()=>{
       const mode=$('#recMode').value
       $('#recOptions').hidden=mode==='save'
