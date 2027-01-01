@@ -8,7 +8,7 @@ from ..core import Problem, child, digest, encoded, fingerprint, immutable, lock
 from .catalog import Catalog, series_of
 from .components import Components
 from .online import Online
-from . import assessment, grouping, learn_hints, learning, partial, reconcile, resume, review, timing, updates
+from . import assessment, grouping, learn_hints, learn_terms, learning, partial, reconcile, resume, review, timing, updates
 from .tasks import Tasks
 
 
@@ -331,6 +331,9 @@ class Workspace:
         if result["track"]:
             _, base = tracks.load(folder, result["track"])
             result["pendingParts"] = partial.pending(folder,result["track"],base)
+            db = self.catalog.load()
+            if db["rev"]==result["rev"]:
+                result["termHints"] = learn_terms.suggestions(db,db["episodes"].get(uid,{}),base)
             audit = reconcile.inspect(folder, base)
             if audit:
                 result["audit"] = dict(audit, proposal=review.proposal(folder, result["track"]))
@@ -375,6 +378,8 @@ class Workspace:
                    "learning": lambda: learning.listing(c),
                    "learnListen": lambda sample: learning.listen(c,sample),
                    "learnHints": lambda **kw: learn_hints.hints(c,**kw),
+                   "learnTerm": lambda **kw: learn_terms.save(c,**kw),
+                   "learnState": lambda **kw: learning.change(c,**kw),
                    "previewMerge":lambda **kw:grouping.preview_merge(c,**kw),
                    "briefSpeech":lambda uid,version:grouping.brief_speech(self.home,uid,version),
                    "mergeGroups":lambda **kw:grouping.commit_merge(c,**kw),

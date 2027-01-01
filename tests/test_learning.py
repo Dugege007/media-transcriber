@@ -438,3 +438,83 @@ class ListeningAids(LearningFixture):
         self.assertTrue(entry["exact"])
         self.assertEqual(entry["id"],saved["sample"])
         self.assertFalse(learning.matches(self.cat,self.library/"items"/args["uid"]))
+
+
+class Words(LearningFixture):
+    def word(self,before="深海",after="声海",**extra):
+        return self.rpc("learnTerm",dict(rev=self.cat.load()["rev"],before=before,after=after,**extra))["term"]
+
+    def state(self,term,value):
+        self.rpc("learnState",dict(rev=self.cat.load()["rev"],ident=term,group="terms",state=value))
+
+    def test_correction_is_atomic_and_only_suggests_in_its_series(self):
+        old = self.original(gap=False)
+        series = self.cat.make_series("访谈")["series"]
+        with self.cat.edit() as db:
+            db["episodes"][self.uid]["series"]=series
+        args = dict(kind="speech",after="校对文字",basis="回听核实")
+        with self.assertRaisesRegex(core.Problem,"原文"):
+            self.submit(term=dict(before="从来没说过",after="校对",scope="series"),**args)
+        self.assertEqual(self.app.detail(self.uid)["track"],old)
+        self.assertFalse(self.learned()["samples"])
+        saved = self.submit(term=dict(before="错误",after="校对",scope="series"),**args)
+        self.assertTrue(saved.get("sample") and saved.get("term"))
+        args = self.second(text="还有错误文字。")
+        uid = args["uid"]
+        self.assertFalse(self.app.detail(uid)["termHints"])
+        self.cat.edit_item(uid,self.cat.load()["rev"],"同系列",series)
+        d = self.app.detail(uid)
+        hint, = d["termHints"]["1"]
+        self.assertEqual((hint["id"],hint["at"],hint["after"]),(saved["term"],2,"校对"))
+        self.assertEqual(d["rows"][0]["text"],"还有错误文字。")
+        self.state(saved["term"],"paused")
+        self.assertFalse(self.app.detail(uid)["termHints"])
+        self.state(saved["term"],"active")
+        self.assertTrue(self.app.detail(uid)["termHints"])
+        self.state(saved["term"],"withdrawn")
+        self.assertFalse(self.app.detail(uid)["termHints"])
+        self.assertEqual(self.learned()["terms"][0]["state"],"withdrawn")
+
+    def test_member_requires_manual_and_active_identity(self):
+        tid = self.original(gap=False,sid=True)
+        series = self.cat.make_series("同系列")["series"]
+        with self.cat.edit() as db:
+            db["episodes"][self.uid]["series"]=series
+            pid = "c"*18
+            db["people"][pid] = dict(active=True,name="样例",series=[series],samples=[])
+        self.word("错误","正确",series=series,person=pid)
+        self.assertFalse(self.app.detail(self.uid)["termHints"])
+        d = self.app.detail(self.uid)
+        selected = self.cat.label(self.uid,tid,d["rev"],"S1",person=pid,basis="确认发言人")
+        self.assertTrue(self.app.detail(self.uid)["termHints"])
+        base = tracks.load(self.dir,selected["track"])[1]
+        base["labels"]["S1"]["automatic"]=True
+        auto = tracks.register(self.dir,base["rows"],"auto",labels=base["labels"])["track"]
+        self.cat.switch(self.uid,auto,self.cat.load()["rev"])
+        self.assertFalse(self.app.detail(self.uid)["termHints"])
+        with self.assertRaisesRegex(core.Problem,"常驻人物"):
+            self.submit(kind="speech",after="校对文字",basis="回听",term=dict(before="错误",after="校对",scope="person"))
+        self.cat.switch(self.uid,selected["track"],self.cat.load()["rev"])
+        self.cat.manage(pid,"pause",self.cat.load()["rev"])
+        self.assertFalse(self.app.detail(self.uid)["termHints"])
+
+    def test_edit_ambiguity_and_boundaries(self):
+        args = self.second(text="📣深海和深海，Testers，李老师")
+        uid = args["uid"]
+        tid = self.word()
+        self.word(after="申海",term=tid)
+        self.word(after="森海")
+        self.word("Test","TEST")
+        self.word("李","李老师")
+        with self.assertRaisesRegex(core.Problem,"相同"):
+            self.word(after="森海")
+        with self.assertRaises(core.Problem):
+            self.word(after="深海")
+        d = self.app.detail(uid)
+        options = d["termHints"]["1"]
+        self.assertEqual({v["after"] for v in options},{"申海","森海"})
+        self.assertEqual(options[0]["at"],1)
+        self.assertEqual(d["track"],args["tid"])
+        with self.cat.edit() as db:
+            db["learning"]["enabled"]=False
+        self.assertFalse(self.app.detail(uid)["termHints"])

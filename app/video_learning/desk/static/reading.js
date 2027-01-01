@@ -186,6 +186,7 @@ function utterance(r){
     <div class="grow">${name}${label?.automatic?' '+pill('自动','neutral'):''}
       ${r.sound_kind&&r.sound_kind!=='speech'?pill(r.sound_kind==='mixed'?'音乐中讲话':'无对白','neutral'):''}
       ${r.learned?linkBtn('learnSource','学习库填录',r.line):''}
+      ${detail.termHints?.[r.line]?linkBtn('correct','用词建议',r.line):''}
       <button class="word" ${attr('seek',r.start)}>${highlight(r.text)}</button></div>
     ${tool('correct','校对第 '+r.line+' 行','edit',r.line)}</article>`
 }
@@ -295,8 +296,10 @@ function editLine(id,kind){
     <div id="audioHints" class="stack tight" aria-live="polite">${linkBtn('findSounds','查找相似原音和音乐提示',row.line)}</div>
     ${soundField(row,kind)}
     <div id="spokenFields" class="stack">
+    ${termHints(row)}
     ${field('原话',`<textarea id="after" rows="3" required maxlength="6000">${gap||nonSpeech(row.sound_kind)?'':esc(row.text)}</textarea>`)}
     ${detail.people.length?field('发言人',`<select id="correctSpeaker">${row.speaker_id?'':option('','保留待核状态')}${detail.people.map(s=>option(s,who(s),row.speaker_id)).join('')}${option(extra,'另用新编号 '+extra+'（仅本行）')}</select>`,'发言人校订仅影响本行，原音轨分组和声音档案保持不变。'):''}
+    ${recordTerm(row,gap)}
     </div>
     ${field('校对依据','<input id="basis" required maxlength="320" placeholder="例如，回听确认人名">')}
     ${studyFields()}`,needsCheck?'确认本段':'另存校对版',async()=>{
@@ -306,9 +309,10 @@ function editLine(id,kind){
       const saved=await api('learnConfirm',{...base,line:+id,confirm:!!needsCheck,before:row.text,
         after:event?'':$('#after').value,kind:sound,sid:event?'':$('#correctSpeaker')?.value||'',
         basis:$('#basis').value.trim(),remember,auto:remember&&$('#learnAuto').checked,
-        scope:$('#learnScope')?.value||'library'})
+        scope:$('#learnScope')?.value||'library',term:termChoice(event)})
       if(ui.speaker==='?')ui.speaker=''
-      await updated(saved.sample?'已保存校对，样本可在「校对学习库」回听':needsCheck?'已确认本段':'校对已另存，可切回旧版')
+      await updated(saved.term?(saved.sample?'校对、样本和词条已保存':'校对和词条已保存'):
+        saved.sample?'已保存校对，样本可在「校对学习库」回听':needsCheck?'已确认本段':'校对已另存，可切回旧版')
     })
   if(audit)modal.classList.add('wide')
   bindStudy(row)

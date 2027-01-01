@@ -96,6 +96,40 @@ def compare(page,case,shots):
     assert len(case.learned()["samples"])==2
 
 
+def vocabulary(page,case,shots):
+    page.click("#line1 [data-op=correct]")
+    page.fill("#after","仍需校对")
+    page.fill("#basis","逐字核实")
+    page.check("#saveTerm")
+    page.fill("#termBefore","回听")
+    page.fill("#termAfter","校对")
+    page.click("#accept")
+    page.locator("#modal").wait_for(state="hidden")
+    assert len(case.learned()["terms"])==1
+    page.click("nav [data-id=learning]")
+    page.click("[data-op=studyFilter][data-id=terms]")
+    page.click(".learnTools [data-op=editTerm]")
+    page.fill("#termBefore","下文")
+    page.fill("#termAfter","下午")
+    page.click("#accept")
+    page.locator("#modal").wait_for(state="hidden")
+    assert page.locator(".learnRow").count()==2
+    capture(page,shots,"人物与词汇")
+    page.fill("#learnFind","下文")
+    page.click(".learnRow [data-op=editTerm]")
+    page.fill("#termAfter","第二段")
+    page.click("#accept")
+    page.locator("#modal").wait_for(state="hidden")
+    page.evaluate("uid=>openView('detail',{uid})",case.uid)
+    page.click("#line3 .textbtn[data-op=correct]")
+    page.click("[data-op=tryTerm]")
+    assert page.input_value("#after")=="第二段已核实"
+    page.click("#accept")
+    page.locator("#modal").wait_for(state="hidden")
+    assert "第二段已核实" in page.inner_text("#line3")
+    assert len(case.learned()["samples"])==2
+
+
 def verify(pw, args):
     c = LearningFixture()
     try:
@@ -115,6 +149,7 @@ def verify(pw, args):
                     page.goto(f"http://{http.host}/#{http.token}")
                     collect(page,c,args.screens,original)
                     compare(page,c,args.screens)
+                    vocabulary(page,c,args.screens)
                     assert not errors, errors
             finally:
                 http.shutdown()

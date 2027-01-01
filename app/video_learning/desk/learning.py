@@ -60,17 +60,22 @@ def enroll(db, folder, item, new):
 
 
 def confirm(catalog, uid, tid, rev, line, before, after, basis, *, kind, sid="", confirm=False,
-            remember=False, auto=False, scope="library"):
+            remember=False, auto=False, scope="library", term=None):
     require(type(rev) is int and type(remember) is bool and type(auto) is bool
             and (not auto or remember) and type(confirm) is bool, "请重新确认校对和复用设置")
     value = content(kind, after)
     if kind in sounds.EVENTS:
         require(not sid, "无对白的片段不指定发言人")
         basis = basis or "回听确认 · "+sounds.KINDS[kind]
+    added = {}
     def record(db,ep,folder,base):
-        return prepare(db,ep,folder,base,tid,line,kind,value,speakers.note(basis),auto,scope)
-    return catalog._correct(uid,tid,rev,line,before,value,sid,basis,confirm,kind,
-                            record if remember else None)
+        if term is not None:
+            from . import learn_terms
+            added["term"] = learn_terms.from_edit(db,ep,base,base["rows"][line-1],value,kind,sid,term)
+        if remember:
+            return prepare(db,ep,folder,base,tid,line,kind,value,speakers.note(basis),auto,scope)
+    saved = catalog._correct(uid,tid,rev,line,before,value,sid,basis,confirm,kind,record)
+    return {**saved,**added}
 
 
 def listing(catalog):
@@ -78,7 +83,25 @@ def listing(catalog):
     data = library(db)
     samples = [{k:v for k,v in item.items() if k!="clip"} for item in data["samples"].values()]
     return dict(rev=db["rev"],enabled=data["enabled"],kinds=sounds.KINDS,
+                terms=sorted(data["terms"].values(),key=lambda x:x["updated"],reverse=True),
                 samples=sorted(samples,key=lambda x:x["updated"],reverse=True))
+
+
+def change(catalog,rev,group,ident,state):
+    require(type(rev) is int and group in ("terms","samples") and type(ident) is str
+            and state in ("active","paused","withdrawn"), "请核对记录或操作")
+    with catalog.edit(rev) as db:
+        item = library(db)[group].get(ident)
+        require(item,"记录不存在，请刷新")
+        if group=="samples":
+            item["auto"]=False
+        elif state=="active":
+            from . import learn_terms
+            fields = learn_terms.validate(db,**{k:item[k] for k in ("before","after","series","person")})
+            require(not any(t["id"]!=ident and t["state"]=="active" and all(t[k]==v for k,v in fields.items())
+                            for t in library(db)["terms"].values()),"已有相同词条生效")
+        item.update(state=state,updated=now())
+    return dict(saved=True)
 
 
 def listen(catalog, sample):

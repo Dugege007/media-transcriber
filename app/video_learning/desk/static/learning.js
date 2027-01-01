@@ -22,6 +22,7 @@ function studyFields(){
 function bindStudy(row){
   const refresh=()=>{
     const kind=$('#soundKind').value, event=nonSpeech(kind)
+    bindTerm(row,event)
     $('#spokenFields').hidden=event
     $('#after').disabled=event
     $('#soundResult').hidden=!event
@@ -85,11 +86,14 @@ function studyRow(s){
 }
 function studyRows(){
   const q=$('#learnFind').value.trim()
-  const rows=study.samples.filter(s=>(ui.kind==='all'||(ui.kind==='sound')===nonSpeech(s.kind))
+  const terms=ui.kind==='terms'
+  const rows=terms?study.terms.filter(t=>!q||includes([termScope(t),t.before,t.after].join(' '),q)):
+    study.samples.filter(s=>(ui.kind==='all'||(ui.kind==='sound')===nonSpeech(s.kind))
     &&(!q||includes([itemName(s.episode),study.kinds[s.kind],s.who,s.text,s.before,s.basis].join(' '),q)))
   const count=rows.length
   const start=(ui.studyPage||0)*30
-  $('#learnList').innerHTML=count?rows.slice(start,start+30).map(studyRow).join(''):
+  $('#learnList').innerHTML=count?rows.slice(start,start+30).map(terms?termRow:studyRow).join(''):
+    terms?empty('learning',q?'没有匹配的词条':'还没有词条','可在逐字稿中记住常错词，或在这里手动添加。',btn('editTerm','添加词条','plus','pale')):
     empty('learning',q?'没有匹配的记录':'还没有收录样本',q?'换个关键词试试。':'在逐字稿点校对，回听并确认内容，勾选「保存为本地学习样本」。',btn('nav','去资料库','library','pale','library'))
   $('#learnPages').innerHTML=count>30?`<small>第 ${start+1}–${Math.min(start+30,count)} 条，共 ${count} 条</small><div class="actions">
     ${start?btn('studyPage','上一页','','tiny',ui.studyPage-1):''}
@@ -97,11 +101,12 @@ function studyRows(){
 }
 function drawStudy(){
   const voice=study.samples.filter(s=>!nonSpeech(s.kind)).length
-  const groups={all:'全部 · '+study.samples.length,voice:'语音 · '+voice,sound:'非语音 · '+(study.samples.length-voice)}
+  const groups={all:'全部样本 · '+study.samples.length,voice:'语音 · '+voice,sound:'非语音 · '+(study.samples.length-voice),terms:'人物与词汇 · '+study.terms.length}
   page.innerHTML=heading('校对学习库','保存回听确认的原话和声音类型。只有授权的相同录音才能自动填录。',btn('refresh','刷新','','tiny'))+
     `<div class="studyPanel panel">
       <div class="learnTools">${tabs('studyFilter',groups,ui.kind)}
-      <label class="search">${icon('search',16)}<input type="search" id="learnFind" placeholder="搜索节目、原话或类型" aria-label="搜索学习记录"></label></div>
+      <div class="actions">${ui.kind==='terms'?btn('editTerm','添加词条','plus','tiny pale'):''}
+      <label class="search">${icon('search',16)}<input type="search" id="learnFind" placeholder="${ui.kind==='terms'?'搜索写法、人物或系列':'搜索节目、原话或类型'}" aria-label="搜索学习记录"></label></div></div>
       <div id="learnList"></div><div id="learnPages" class="between"></div></div>`
   ui.studyPage=0
   $('#learnFind').oninput=()=>{ui.studyPage=0;studyRows()}
@@ -109,6 +114,20 @@ function drawStudy(){
 }
 renderers.learning=drawStudy
 handlers.studyFilter=kind=>{ui.kind=kind;drawStudy()}
+function stateButtons(group,s){
+  const key=group+','+s.id+','
+  return btn('studyChange',s.state==='active'?'暂停':s.state==='withdrawn'?'恢复':'启用','','tiny',key+(s.state==='active'?'paused':'active'))+
+    (s.state!=='withdrawn'?btn('studyChange','撤回','','tiny',key+'withdrawn'):'')
+}
+handlers.studyChange=async id=>{
+  const [group,ident,state]=id.split(',')
+  const apply=async()=>{
+    await api('learnState',{rev:study.rev,group,ident,state})
+    await updated(state==='withdrawn'?'记录已撤回，历史稿件未改变':state==='active'?'记录已启用':'记录已暂停')
+  }
+  if(state==='withdrawn')popup('撤回学习记录',info('这条记录将停止参与识别和建议，已保存的稿件不变。之后可在学习库恢复。'),'撤回',apply)
+  else{shutdownModal();await apply()}
+}
 handlers.studyPage=n=>{ui.studyPage=Number(n);studyRows();page.scrollIntoView()}
 function sampleDetail(s){
   return `<div class="stack tight"><b class="wrap">${esc(itemName(s.episode))}</b>
