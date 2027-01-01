@@ -143,7 +143,7 @@ class Workspace:
                     immutable(child(folder,"audio.json"), dict(sound,media=meta["sha256"]))
             try:
                 seg = grouping.detect(folder,options,progress)
-            except speakers.NoSpeech as exc:
+            except speakers.UnusableTurns as exc:
                 seg,notice = None,str(exc)
             if seg:
                 notice = grouping.describe(seg)

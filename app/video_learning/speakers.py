@@ -13,8 +13,8 @@ from .core import (Problem, child, digest, encoded, fingerprint, immutable, numb
                    run, seconds, stamp)
 
 
-class NoSpeech(Problem):
-    """A valid inference can still return no usable voice turns."""
+class UnusableTurns(Problem):
+    """Optional diarization returned no reliable time spans. ASR can still run."""
 
 
 def options(params):
@@ -77,12 +77,13 @@ def fields(row):
 def normalize_turns(raw, duration):
     require(isinstance(raw, list), "发言分段格式无效")
     if not raw:
-        raise NoSpeech("没有检测到有效发言，人数待核")
+        raise UnusableTurns("没有检测到有效发言，人数待核")
     turns = []
     for item in raw:
         start = round(seconds(item["start"]), 3)
         end = round(seconds(item["end"]), 3)
-        require(start < end and start < duration and end <= duration + .5, "发言时间超出原始录音")
+        if not (start < end and start < duration and end <= duration + .5):
+            raise UnusableTurns("发言时间超出原始录音或区间无效，已跳过本次分组，人数待核")
         turns.append({"start": start, "end": min(end, duration),
                       "speaker_id": speaker_id(item.get("speaker_id", item.get("speaker")))})
     turns.sort(key=lambda x: (x["start"], x["end"], x["speaker_id"]))

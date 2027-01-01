@@ -131,6 +131,28 @@ class Groups(Sandbox):
         self.assertFalse(job["lanes"])
         return job
 
+    def test_invalid_voice_end_keeps_transcription_and_never_publishes_invalid_turns(self):
+        # A real 9.441 s sample produced a last turn ending at 9.953 s.
+        last=dict(start=.031,end=9.953,speaker_id=2)
+        with self.assertRaisesRegex(core.Problem,"发言时间超出"):
+            speakers.normalize_turns([last],9.441)
+        self.assertEqual(speakers.normalize_turns([dict(last,end=9.941)],9.441)[0]["end"],9.441)
+        self.model.side_effect=lambda *a,**kw:core.encoded([dict(last,end=30.512)])
+        tid=self.app.import_text(self.uid,"1\n00:00.000 --> 00:02.000\n示例\n")["track"]
+        self.assertIn("人数待核",self.run_align(tid,1,2)["message"])
+        with patch.object(service,"choose_model",return_value=self.assets),patch.object(
+                tracks,"transcribe",return_value={"track":tid}) as transcribe:
+            self.app.local(self.uid,dict(mode="local",model="small",**bounds(1,2)))
+            self.app.tasks.queue.join()
+        transcribe.assert_called_once()
+        self.assertIsNone(transcribe.call_args.kwargs["diarization"])
+        job=self.app.tasks.list()[0]
+        self.assertEqual((job["state"],job["lanes"][0]["state"]),("done","done"))
+        self.assertIn("人数待核",job["message"])
+        self.assertEqual(self.app.detail(self.uid)["track"],tid)
+        self.assertEqual(self.app.detail(self.uid)["groupings"],[])
+        self.assertFalse(list((self.folder/"speaker-cache").glob("*.json")))
+
     def test_realign_keeps_words_and_times_but_does_not_invent_people(self):
         tid=self.app.import_text(self.uid,"1\n00:00.000 --> 00:02.000\n示例\n")["track"]
         self.auto=0
