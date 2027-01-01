@@ -8,7 +8,7 @@ from ..core import Problem, child, digest, encoded, fingerprint, immutable, lock
 from .catalog import Catalog, series_of
 from .components import Components
 from .online import Online
-from . import assessment, grouping, partial, reconcile, resume, review, timing, updates
+from . import assessment, grouping, learning, partial, reconcile, resume, review, timing, updates
 from .tasks import Tasks
 
 
@@ -369,6 +369,9 @@ class Workspace:
                    "newSeries": c.make_series, "series": c.update_series, "editItem": c.edit_item,
                    "note": c.note, "position": c.position, "match": c.match, "label": c.label,
                    "manage": c.manage, "switch": c.switch, "correct": c.correct,
+                   "learnConfirm": lambda **kw: learning.confirm(c,**kw),
+                   "learning": lambda: learning.listing(c),
+                   "learnListen": lambda sample: learning.listen(c,sample),
                    "previewMerge":lambda **kw:grouping.preview_merge(c,**kw),
                    "briefSpeech":lambda uid,version:grouping.brief_speech(self.home,uid,version),
                    "mergeGroups":lambda **kw:grouping.commit_merge(c,**kw),

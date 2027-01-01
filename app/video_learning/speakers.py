@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 import sys
 
-from . import jobs
+from . import jobs, sounds
 from .core import (Problem, child, digest, encoded, fingerprint, immutable, number, read, require,
                    run, seconds, stamp)
 
@@ -224,6 +224,10 @@ def assign(rows, turns):
             index += 1
         active = [t for t in active if t["end"] > start]
         row = {k: original[k] for k in ("start", "end", "text")}
+        row.update(sounds.fields(original))
+        if sounds.event(row):
+            yield row
+            continue
         if re.fullmatch(r"【第 \d+ 段待核，请回听原音】",row["text"]):
             yield dict(row,speaker_issue="unmatched",candidates=[])
             continue
@@ -275,7 +279,7 @@ def stats(track):
     people = roster(track)
     if not people and not any(r.get("speaker_issue") for r in track["rows"]):
         return {}
-    counts = Counter(r.get("speaker_id") for r in track["rows"])
+    counts = Counter(r.get("speaker_id") for r in track["rows"] if not sounds.event(r))
     return {"speakers": [{"id": s, "name": display(track, s), "lines": counts[s]} for s in sorted(people)],
             "pending": counts[None], "diarization": track.get("diarization")}
 
@@ -312,6 +316,7 @@ def review(folder, tid, edits):
         require(isinstance(i, int) and not isinstance(i, bool) and 1 <= i <= len(base["rows"])
                 and i not in decisions, "请核对复核行号")
         original = base["rows"][i-1]
+        require(not sounds.event(original), "无对白的片段不能指定发言人")
         require(d.get("before") == original["text"], "请核实原句和底稿版本")
         basis = note(d["basis"])
         require(("parts" in d) != ("speaker_id" in d), "请选择重新归人或拆句")
@@ -324,6 +329,8 @@ def review(folder, tid, edits):
             require(original["start"] <= a < b <= original["end"] and
                     (not checked or a >= checked[-1]["start"]), "拆句时间越界或倒序")
             checked.append({"start": a, "end": b, "text": p["text"], "speaker_id": sid})
+            if "parts" not in d:
+                checked[-1].update(sounds.fields(original))
             people.add(sid)
         def clean(value):
             return "".join(value.split())

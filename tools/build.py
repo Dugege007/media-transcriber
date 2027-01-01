@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "app"
 RUNTIME_URL = "https://www.python.org/ftp/python/3.14.11/python-3.14.11-embed-amd64.zip"
 RUNTIME_SHA = "52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964"
-CORE = "__init__ core diarizer editions fragments jobs media sources speakers tracks windows".split()
+CORE = "__init__ core diarizer editions fragments jobs media sources sounds speakers tracks windows".split()
 DESK = ("__init__ assessment batch bridge catalog components connections credentials identity maintenance modules "
         "online providers reconcile remote review server service tasks timing updates vectors").split()
 STATIC = ("index.html ui.css logo.svg icons.js app.js library.js setup.js ingest.js reading.js "
@@ -27,6 +27,7 @@ TESTS = ("support.py", "test_assessment.py", "test_batch.py", "test_components.p
          "test_studio_release.py", "test_studio_speech.py", "test_video_learning_windows.py")
 DESK += ["recorder", "recording_notes", "wasapi", "programme", "player", "local_clock"]
 DESK += ["grouping","journal","resume","partial"]
+DESK += ["learning", "learn_audio"]
 DESK += ["record_store", "smart_recorder", "wave_match", "record_edit", "record_delivery"]
 STATIC += ["recorder.js", "recorder.css", "smart-recording.js", "record-review.js"]
 CHROME = ("manifest.json sources.json open.js panel.html panel.css panel.mjs candidates.mjs audio.mjs "
@@ -35,6 +36,7 @@ TESTS += ("test_recorder.py", "test_recording_notes.py", "test_wasapi.py", "test
 TESTS += ("test_smart_recorder.py", "test_record_edit.py", "test_record_delivery.py", "test_player.py")
 TESTS += ("test_transcription_timing.py", "test_transcription_recovery.py", "test_speaker_groups.py")
 TESTS += ("test_partial.py",)
+TESTS += ("test_learning.py",)
 TESTS += ("test_local_clock.py", "test_tab_audio.py", "test_web_audio.mjs", "test_podcast.mjs")
 VERSION = json.loads((APP / "video_learning/desk/version.json").read_text(encoding="utf-8"))["version"]
 PREFIX = "media-transcriber-" + VERSION

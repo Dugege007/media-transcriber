@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 import sys
 
-from .. import jobs, speakers
+from .. import jobs, sounds, speakers
 from ..core import encoded, fingerprint, require, run
 
 
@@ -41,6 +41,7 @@ def select_clips(track, folder=None, *, spread=False, blocked=()):
         # Ambiguous text is deliberately left pending even when a voice matches.
         data = speakers.load(folder, track["diarization"])
         rows,blocked = data["turns"],data["settings"].get("overlaps",())
+    blocked = [*blocked, *((r["start"],r["end"]) for r in track["rows"] if sounds.event(r))]
     for row in rows:
         who = row.get("speaker_id")
         a, b = row["start"], row["end"]

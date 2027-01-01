@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 import threading
 from uuid import uuid4
 
-from .. import jobs, speakers, tracks
+from .. import jobs, sounds, speakers, tracks
 from ..core import child, lock, read, require, save
 from . import identity, storage_dir
 
@@ -214,19 +214,29 @@ class Catalog:
         return {"track": tid}
 
     def correct(self, uid, tid, rev, line, before, after, sid, basis, confirm=False):
+        return self._correct(uid,tid,rev,line,before,after,sid,basis,confirm,"speech",None)
+
+    def _correct(self, uid, tid, rev, line, before, after, sid, basis, confirm, kind, record):
+        from . import learning
         with self.current(uid, tid, rev) as (folder, db, ep, base):
             require(isinstance(line, int) and not isinstance(line, bool) and 1 <= line <= len(base["rows"]), "请核对行号")
             row = base["rows"][line-1]
             require(row["text"] == before, "原话和当前版本不一致")
             basis = speakers.note(basis)
             after = " ".join(text(after, 6000).split())
+            sample = record(db,ep,folder,base) if record else None
             new = tid
-            if sid and sid != row.get("speaker_id"):
+            if sid and sid != row.get("speaker_id") and not sounds.event(row):
                 change = {"line": line, "before": before, "speaker_id": sid, "basis": basis}
                 new = speakers.review(folder, tid, {"decisions": [change]})["track"]
-            if after != before:
-                new = tracks.correct(folder, new, [{"line": line, "before": before, "after": after,
-                                                     "basis": basis}])["track"]
+            if after != before or kind != row.get("sound_kind","speech"):
+                change = dict(line=line,before=before,after=after,basis=basis)
+                if kind!="speech":
+                    change["sound_kind"] = kind
+                new = tracks.correct(folder,new,[change])["track"]
+                if sid and sounds.event(row):
+                    change = dict(line=line,before=after,speaker_id=sid,basis=basis)
+                    new = speakers.review(folder,new,{"decisions":[change]})["track"]
             elif confirm is True:
                 _, current = tracks.load(folder, new)
                 meta = current.get("online", {})
@@ -235,9 +245,12 @@ class Catalog:
                                       changes=[dict(line=line, before=before, after=after, basis=basis)],
                                       diarization=current.get("diarization"), labels=current.get("labels"),
                                       speaker_notes=current.get("speaker_notes"))["track"]
-            require(new != tid, "没有需要保存的修改")
-            self.activate(folder, ep, new)
-        return {"track": new}
+            require(new != tid or sample, "没有需要保存的修改")
+            if new != tid:
+                self.activate(folder, ep, new)
+            if sample:
+                learning.enroll(db,folder,sample,new)
+        return {"track": new, **({"sample":sample["id"]} if sample else {})}
 
     def note(self, uid, tid, at, body, *, note_id="", previous=None):
         folder = jobs.directory(self.home, uid)

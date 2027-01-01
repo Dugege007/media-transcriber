@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 import wave
 from uuid import uuid4
 
-from . import fragments, jobs, speakers
+from . import fragments, jobs, sounds, speakers
 from .core import (Problem, checkpoint, child, digest, encoded, fingerprint, immutable, read, require,
                    run, seconds, stamp, tool, tools_dir)
 
@@ -29,7 +29,8 @@ def parse(content):
         if isinstance(rows, dict):
             rows = rows.get("segments") or rows.get("rows")
         require(isinstance(rows, list) and all(isinstance(r, dict) for r in rows), "字幕 JSON 结构无效")
-        return rows
+        # Raw subtitles cannot claim a human decision or a learning-library source.
+        return [{k:v for k,v in r.items() if k not in ("sound_kind","learned")} for r in rows]
     rows = []
     for block in re.split(r"\n[ \t]*\n", content.replace("\r\n", "\n")):
         lines = block.strip().splitlines()
@@ -64,10 +65,10 @@ def normalize(rows, duration):
         text = item.get("text")
         require(isinstance(text, str) and text.strip() and "\0" not in text, "字幕包含空行或无效文字")
         clean.append({"start": start, "end": min(duration, end), "text": " ".join(text.split()),
-                      **speakers.fields(item)})
+                      **sounds.fields(item), **({} if sounds.event(item) else speakers.fields(item))})
     if any("speaker_id" in row or "speaker_issue" in row for row in clean):
         for row in clean:
-            if "speaker_id" not in row and "speaker_issue" not in row:
+            if "speaker_id" not in row and "speaker_issue" not in row and not sounds.event(row):
                 row.update(speaker_issue="unmatched", candidates=[])
     return clean
 
@@ -191,12 +192,20 @@ def correct(folder, tid, changes):
         row = rows[i-1]
         require(row["text"] == change["before"], "原读法不匹配，请核对字幕版本")
         after = change["after"]
+        kind = change.get("sound_kind", "speech")
+        require(kind in sounds.KINDS, "声音类型无效")
         require(isinstance(after, str) and after == " ".join(after.split()) and
-                after and after != row["text"] and isinstance(change["basis"], str)
+                after and (after != row["text"] or kind != row.get("sound_kind","speech"))
+                and isinstance(change["basis"], str)
                 and change["basis"].strip(), "校订须有实际差异和依据")
+        row.pop("learned",None)
+        row.pop("sound_kind",None)
+        if kind != "speech":
+            row["sound_kind"] = kind
         row["text"] = after
     return register(folder, rows, "corrected", parent=tid, changes=changes,
-                    diarization=base.get("diarization"), labels=base.get("labels"))
+                    diarization=base.get("diarization"), labels=base.get("labels"),
+                    speaker_notes=base.get("speaker_notes"))
 
 
 def embedded(folder, index=0):
