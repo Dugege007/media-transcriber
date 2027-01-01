@@ -66,7 +66,7 @@ handlers.tryStudy=i=>{
   $('#soundKind').value=s.kind
   $('#soundKind').onchange()
   if(!nonSpeech(s.kind))$('#after').value=s.text
-  if(!$('#basis').value.trim())$('#basis').value='对听学习样本 · '+cfg.soundKinds[s.kind]
+  if(!$('#basis').value.trim())$('#basis').value='参考学习样本 · '+cfg.soundKinds[s.kind]
   $('#soundKind').focus()
 }
 function studyState(s){

@@ -363,6 +363,31 @@ class Inference(LearningFixture):
         row = tracks.load(self.dir,result["track"])[1]["rows"][1]
         self.assertEqual(row["learned"],self.saved["sample"])
 
+    def test_half_millisecond_draft_endpoint_stays_identical_after_resume(self):
+        plan = fragments.Plan(self.dir,"a"*64,[0,8000,16056,48000],16000,"pauses")
+        clipped = plan.absolute(dict(start=0,end=.52,text="边界附近"),8000,16056)
+        self.assertEqual(clipped["end"],16056/16000)
+        self.assertEqual(tracks.normalize([clipped],3)[0]["end"],1.004)
+        overlay = plan.overlay([dict(start=8000,stop=16056,id="a"*18,kind="music",text="【纯音乐】")])
+        exact = overlay.absolute(overlay.inspect(8000,16056)[0][0],8000,16056)
+        self.assertEqual(exact["end"],16056/16000)
+
+    def test_external_batch_and_readers_do_not_receive_library_records(self):
+        from video_learning.desk import bridge
+        target = self.second(ident="c",text=None)
+        self.app.local(target["uid"],dict(mode="local",model="base",origin="1"*64))
+        self.assertNotIn("learnedCount",self.finished())
+        self.assertEqual(len(self.calls),1)
+        self.assertEqual(len(self.calls[0]),len(self.raw))
+        task = self.run_local()
+        selection = bridge.call(self.cat,"media_transcriber_lines",
+                                dict(uid=self.uid,track=task["learnedTrack"]))
+        self.assertEqual(selection["items"][1]["text"],"【歌曲前奏】")
+        self.assertNotIn(self.saved["sample"],str(selection))
+        self.assertNotIn("sample",str(self.rpc("tasks",{})))
+        with self.assertRaises(core.Problem):
+            bridge.call(self.cat,"media_transcriber_learning",{})
+
     def test_full_recording_and_cancellation_during_lookup(self):
         from video_learning.desk.tasks import Cancelled
         tid = tracks.register(self.dir,[dict(start=0,end=46,text="需要核听")],"fixture")["track"]
@@ -497,6 +522,14 @@ class Words(LearningFixture):
         self.cat.switch(self.uid,selected["track"],self.cat.load()["rev"])
         self.cat.manage(pid,"pause",self.cat.load()["rev"])
         self.assertFalse(self.app.detail(self.uid)["termHints"])
+        archive = self.rpc("learnExport",{})
+        with self.cat.edit() as db:
+            db.pop("learning")
+        restored = self.rpc("learnImport",dict(archive=archive,rev=self.cat.load()["rev"]))
+        self.assertEqual(restored["terms"],1)
+        self.assertEqual(self.learned()["terms"][0]["state"],"paused")
+        with self.assertRaisesRegex(core.Problem,"常驻人物"):
+            self.state(self.learned()["terms"][0]["id"],"active")
 
     def test_edit_ambiguity_and_boundaries(self):
         args = self.second(text="📣深海和深海，Testers，李老师")

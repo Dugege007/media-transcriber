@@ -156,6 +156,8 @@ handlers.listen=async(id,b)=>{
   const sample=$('#sample')
   $('#player')?.pause()
   if(!sample.paused&&sample.dataset.clip===id){sample.pause();return}
+  // pause events are queued. Restore the old button before binding the next clip.
+  sample.restoreCaption?.()
   sample.pause()
   const src=fileUrl(uid,'voice')
   if(sample.getAttribute('src')!==src)sample.src=src
@@ -164,8 +166,10 @@ handlers.listen=async(id,b)=>{
   sample.currentTime=+a
   sample.ontimeupdate=()=>{if(sample.currentTime>=Number(end))sample.pause()}
   const caption=b.innerHTML
-  sample.onpause=()=>{b.innerHTML=caption}
-  try{await sample.play();b.innerHTML=icon('pause',15)+' 暂停'}
+  sample.restoreCaption=()=>{b.innerHTML=caption}
+  sample.onpause=()=>{if(sample.paused)sample.restoreCaption()}
+  sample.onplaying=()=>{if(!sample.paused)b.innerHTML=icon('pause',15)+' 暂停'}
+  try{await sample.play()}
   catch{
     if(!sample.isConnected||sample.dataset.clip!==id||!modal.open)return
     b.innerHTML=caption

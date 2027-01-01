@@ -73,6 +73,8 @@ def call(cat, name, args, write=False, modules=None):
             return {"versions":d["versions"],"message":"请先转写或选择版本"}
         _, base = tracks.load(jobs.directory(cat.home,uid),tid)
         rows = tracks.select(base,query=query,speaker=args.get("speaker"))
+        for row in rows:
+            row.pop("learned",None)  # the sample identifier belongs only to the local library
         return {"title":d["title"],"track":tid,"engine":base["engine"],**speakers.stats(base),
                 **page(rows,**paging)}
     if name == "media_transcriber_notes":

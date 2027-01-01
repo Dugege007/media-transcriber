@@ -18,10 +18,10 @@ def person_for(db,series,track,row):
     return ""
 
 
-def validate(db,before,after,series="",person=""):
+def validate(db,before,after,series="",person="",*,restoring=False):
     require(type(series) is str and (not series or series in db["series"]),"请核对词条系列")
     p = db["people"].get(person) if type(person) is str else None
-    require(person=="" or (p and p["active"] and series and series in p["series"]),
+    require(person=="" or (p and (p["active"] or restoring) and series and series in p["series"]),
             "请核对本系列的常驻人物")
     before,after = (speakers.note(text(s,64)) for s in (before,after))
     require(before!=after and all(re.search(r"\w",s) and "段待核，请回听原音" not in s

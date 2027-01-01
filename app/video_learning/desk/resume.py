@@ -54,7 +54,7 @@ def preview(app, job):
     require(model,"原模型不可用，请先在本机组件中核对")
     source=fragments.inputs(folder,Path(model),core.tool("whisper-cli"))
     plan,lang,version=locate(folder,lane,source)
-    known=learning.matches(app.catalog,folder)
+    known=[] if job.get("origin") else learning.matches(app.catalog,folder)
     plan=plan.overlay(known)
     result=dict(plan.preview(),kind="local",uid=uid,language=lang,version=version,model=lane["model"])
     if version:
@@ -88,7 +88,7 @@ def start(app, task, signature, *, draft=False, ordinary=False):
                     app.components.ensure("whisper",p["model"])
                 app.preserve(uid)
             model=Path(app.components.models()[p["model"]])
-            params=learning.inputs(app.catalog,folder)
+            params=learning.inputs(None if job.get("origin") else app.catalog,folder)
             if draft or ready:
                 with timing.stage(update,"save"):
                     plan,_,_=locate(folder,job["lanes"][0],fragments.inputs(folder,model,core.tool("whisper-cli")))

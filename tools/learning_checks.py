@@ -91,6 +91,10 @@ def compare(page,case,shots):
     page.click("[data-op=playStudy]")
     page.wait_for_function("()=>document.querySelector('#sample')?.currentTime>10.05")
     capture(page,shots,"原音对听")
+    page.click("#modal [data-op=listen]")
+    page.wait_for_function("()=>document.querySelector('#sample')?.currentTime>10.05&&!document.querySelector('#sample').paused")
+    assert "对听样本" in page.inner_text("[data-op=playStudy]"),"previous playback caption did not reset"
+    assert "暂停" in page.inner_text("#modal [data-op=listen]")
     page.click("[data-op=tryStudy]")
     assert page.input_value("#soundKind")=="prelude" and not page.is_checked("#learnSample")
     page.keyboard.press("Escape")

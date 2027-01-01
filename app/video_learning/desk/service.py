@@ -171,7 +171,7 @@ class Workspace:
                     self.components.ensure("whisper",model_name)
                     transcript = tracks.transcribe(folder,options.get("lang","auto"),model,
                                                    diarization=plan, meter=advance, allow_draft=True,
-                                                   **learning.inputs(self.catalog,folder))
+                                                   **learning.inputs(None if options.get("origin") else self.catalog,folder))
                 source_tid = transcript["track"]
             pending = 0
             if seg:

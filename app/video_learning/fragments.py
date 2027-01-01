@@ -58,11 +58,13 @@ class Plan:
         return self.changed.get(start,self.key)
 
     def absolute(self, row, start, stop):
+        # Clamp at the original frame. Re-adding the span can round a half-ms
+        # boundary differently from the same end point in an existing draft.
         result = dict(start=start/self.rate+row["start"],
-                      end=start/self.rate+min((stop-start)/self.rate,row["end"]), text=row["text"])
+                      end=min(stop/self.rate,start/self.rate+row["end"]), text=row["text"])
         if start in self.learned:
             item = self.learned[start]
-            result.update(learned=item["id"],sound_kind=item["kind"])
+            result.update(learned=item["id"],sound_kind=item["kind"],end=stop/self.rate)
         return result
 
     @property

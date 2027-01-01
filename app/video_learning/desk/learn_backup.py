@@ -105,7 +105,7 @@ def verify(catalog,db,archive):
 
     for t in records["terms"]:
         check(t,"id state before after series person created updated")
-        values = learn_terms.validate(db,t["before"],t["after"],t["series"],t["person"])
+        values = learn_terms.validate(db,t["before"],t["after"],t["series"],t["person"],restoring=True)
         require(all(t[k]==v for k,v in values.items()),INVALID)
         checked["terms"][t["id"]] = dict(t,state="withdrawn" if t["state"]=="withdrawn" else "paused")
 
