@@ -264,6 +264,32 @@ class LateOverrun(Sandbox):
         with self.assertRaisesRegex(core.Problem,"已变更"):
             app.recovery(job["id"])
 
+    def test_draft_can_retry_after_cancellation_and_failure_without_another_inference(self):
+        app,job=self.workspace()
+        self.inferences,self.reject=[],True
+        with patch.object(tracks,"run",side_effect=self.fake):
+            with self.assertRaisesRegex(core.Problem,"待核"):
+                self.transcribe()
+        args=dict(task=job["id"],signature=app.recovery(job["id"])["signature"])
+        with patch.object(tracks,"run",side_effect=AssertionError) as run:
+            with app.tasks.mutex:
+                cancelled=app.rpc("recoveryDraft",args)["task"]
+                self.assertEqual(app.rpc("recoveryDraft",args)["task"],cancelled)
+                app.tasks.cancel(cancelled)
+            app.tasks.queue.join()
+            self.assertEqual(app.tasks.list()[0]["state"],"cancelled")
+            with patch.object(app.catalog,"attach",side_effect=OSError("write failure")):
+                failed=app.rpc("recoveryDraft",args)["task"]
+                app.tasks.queue.join()
+            self.assertNotEqual(failed,cancelled)
+            self.assertEqual(app.tasks.list()[0]["state"],"failed")
+            saved=app.rpc("recoveryDraft",args)["task"]
+            app.tasks.queue.join()
+            self.assertNotIn(saved,(cancelled,failed))
+            self.assertEqual(app.tasks.list()[0]["state"],"done")
+            self.assertEqual(len(tracks.versions(self.folder)),1)
+            run.assert_not_called()
+
     def test_explicit_incomplete_draft_can_be_heard_without_retry_or_overwriting(self):
         app,job=self.workspace()
         selected=app.import_text(self.folder.name,"1\n00:00.000 --> 00:01.000\n初稿\n")["track"]

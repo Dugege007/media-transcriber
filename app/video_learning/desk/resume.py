@@ -102,4 +102,6 @@ def start(app, task, signature, *, draft=False, ordinary=False):
         return f"复用 {result['reused_chunks']} 段，修复 {result['repaired_chunks']} 段。{suffix}"
 
     title = ("另存待核草稿 · " if draft else "普通转写 · " if ordinary else "续转 · ")+app.catalog.detail(uid)["title"]
-    return app.tasks.submit(title,work,uid,request=request,parent=task,live_only=not draft)
+    # Only collapse concurrent clicks. A failed draft must be retryable, and
+    # registering identical draft content already reuses its stored version.
+    return app.tasks.submit(title,work,uid,request=request,parent=task,live_only=True)

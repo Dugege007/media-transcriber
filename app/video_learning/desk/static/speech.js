@@ -219,7 +219,7 @@ function attemptDetail(t){
     ${t.logIssue?info('日志未完整保存，请检查资料库空间。'):''}</div>`
 }
 function canRecover(t){
-  return t.episode&&['failed','cancelled'].includes(t.state)&&
+  return t.event!=='task_end'&&t.episode&&['failed','cancelled'].includes(t.state)&&
     (t.plan?.kind==='online'||(t.lanes?.length===1&&t.lanes[0].provider==='local'))
 }
 function confirmServiceRecovery(plan,task){
@@ -241,7 +241,7 @@ function confirmServiceRecovery(plan,task){
 }
 handlers.recovery=async task=>{
   const t=tasks.find(row=>row.id===task)
-  if(!t)return
+  if(!t)return say('该任务已不在最近记录中，请从资料详情重新选择转写方式。')
   say('正在核验原设置与已保存的结果…')
   let p
   try{p=await api('recovery',{task})}

@@ -21,6 +21,12 @@ def controls(page, shots):
     page.locator("[data-op=recorder]").wait_for()
     page.evaluate("openView('queue')")
     page.locator(".meters").first.wait_for()
+    # Archived timing summaries no longer carry the original recovery settings.
+    assert page.evaluate("""() => {
+        const job=tasks.find(t=>t.lanes?.length===1 && t.state==='failed')
+        return attemptDetail(job).includes('查看恢复计划') &&
+            !attemptDetail({...job,event:'task_end'}).includes('查看恢复计划')
+    }""")
     for size in (1280,360):
         page.set_viewport_size({"width":size,"height":820})
         page.mouse.move(0,0)
