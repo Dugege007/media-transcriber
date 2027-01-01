@@ -292,6 +292,7 @@ function editLine(id,kind){
   popup(gap?'手动校对 · 第 '+gap.part+' 段':'校对第 '+id+' 行',`<div class="actions">${btn('listen',gap?partRange(row):time(row.start)+' – '+time(row.end),'play','tiny',detail.id+','+row.start+','+row.end)}
     <small>${esc(row.speaker_label)}</small></div><audio id="sample" controls hidden></audio>
     ${audit?candidateView(row):''}
+    <div id="audioHints" class="stack tight" aria-live="polite">${linkBtn('findSounds','查找相似原音和音乐提示',row.line)}</div>
     ${soundField(row,kind)}
     <div id="spokenFields" class="stack">
     ${field('原话',`<textarea id="after" rows="3" required maxlength="6000">${gap||nonSpeech(row.sound_kind)?'':esc(row.text)}</textarea>`)}
@@ -311,6 +312,7 @@ function editLine(id,kind){
     })
   if(audit)modal.classList.add('wide')
   bindStudy(row)
+  if(gap)findSounds(row.line)
 }
 function notesView(){
   return detail.notes.length?detail.notes.slice().sort((a,b)=>a.at-b.at).map(n=>noteCard(n,true)).join(''):

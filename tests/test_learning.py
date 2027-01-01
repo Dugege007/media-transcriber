@@ -1,5 +1,7 @@
 """Only local temporary recordings and synthetic signals. No accounts, model or network."""
+from array import array
 import json
+import math
 import random
 from unittest.mock import patch
 import wave
@@ -7,11 +9,15 @@ import wave
 from support import core, tracks
 from test_studio_desk import DeskFixture
 from video_learning import fragments, sounds, speakers
-from video_learning.desk import identity, learning, recording_notes, service
+from video_learning.desk import identity, learn_hints, learning, recording_notes, service
 
 
 def noise(seconds, seed=1, rate=16000):
     return random.Random(seed).randbytes(2*round(seconds*rate))
+
+
+def softer(raw):
+    return array("h",(v//2 for v in memoryview(raw).cast("h"))).tobytes()
 
 
 def audio(folder, raw, rate=16000):
@@ -51,6 +57,22 @@ class LearningFixture(DeskFixture):
 
     def learned(self):
         return self.rpc("learning",{})
+
+    def second(self,raw=None,*,text="仍需回听",sid=None):
+        folder = self.library/"items"/("b"*24)
+        full = noise(10,21)+(raw if raw is not None else self.raw[320000:817888])+noise(20.441,22)
+        source = folder/"source"/"different.wav"
+        core.save(source,full)
+        core.save(folder/"media.json",dict(core.read(self.dir/"media.json"),file=source.name,
+                  sha256=core.fingerprint(source),title="第二期",bytes=len(full)))
+        core.save(folder/"source.json",dict(id=folder.name,url="",site="Local",audio_index=0))
+        audio(folder,full)
+        row = dict(start=10,end=25.559,text=text)
+        if sid:
+            row["speaker_id"]=sid
+        tid = tracks.register(folder,[row],"fixture")["track"]
+        self.cat.attach(folder.name,tid)
+        return dict(uid=folder.name,tid=tid,rev=self.cat.load()["rev"],line=1)
 
 
 class Decisions(LearningFixture):
@@ -363,3 +385,56 @@ class Inference(LearningFixture):
         row, = tracks.load(self.dir,result["learnedTrack"])[1]["rows"]
         self.assertEqual(row["text"],"已核实的人声")
         self.assertFalse(self.calls)
+
+
+class ListeningAids(LearningFixture):
+    def test_volume_mixture_and_shift_are_suggestions_only(self):
+        self.original()
+        sample = self.submit(auto=True)["sample"]
+        clip = self.raw[320000:817888]
+        quiet = softer(clip)
+        shifted = noise(.13,8)+quiet[:-4160]
+        args = self.second(shifted)
+        db = self.cat.load()
+        target = self.library/"items"/args["uid"]
+        self.assertFalse(learning.matches(self.cat,target))
+        result = self.rpc("learnHints",args)
+        item, = result["options"]
+        self.assertFalse(item["exact"])
+        self.assertEqual((item["kind"],item["id"]),("prelude",sample))
+        self.assertNotIn("clip",item)
+        self.assertEqual(db,self.cat.load())
+        self.assertEqual(self.app.detail(args["uid"])["rows"][0]["text"],"仍需回听")
+        # The strong common bed is NOT permission to replace an overlaid voice.
+        mixed = quiet[:160000]+noise(2,9)+quiet[224000:]
+        audio(target,noise(10)+mixed+noise(20.441))
+        self.assertFalse(learning.matches(self.cat,target))
+        self.assertTrue(self.rpc("learnHints",args)["options"])
+        audio(target,noise(46,8))
+        self.assertFalse(self.rpc("learnHints",args)["options"])
+        with self.cat.edit() as db:
+            db["learning"]["samples"][sample]["state"]="withdrawn"
+        with self.assertRaises(core.Problem):
+            self.rpc("learnHints",args)
+        audio(target,noise(10)+quiet+noise(20.441))
+        self.assertFalse(self.rpc("learnHints",dict(args,rev=self.cat.load()["rev"]))["options"])
+
+    def test_tone_silence_no_audio_and_unknown_are_not_decisions(self):
+        tone = array("h",(round(6500*math.sin(i*2*math.pi*250/16000)) for i in range(48000))).tobytes()
+        self.assertEqual(learn_hints.character(tone,16000,1),"music")
+        self.assertEqual(learn_hints.character(tone[:8000],16000,1),"")
+        self.assertEqual(learn_hints.character(noise(3),16000,1),"")
+        args = self.second(bytes(497888))
+        self.assertEqual(self.rpc("learnHints",args),dict(hint="silence",options=[]))
+        self.assertFalse(self.learned()["samples"])
+        with self.assertRaises(core.Problem):
+            self.rpc("learnHints",dict(args,line=0))
+
+    def test_exact_reference_without_permission_is_only_a_candidate(self):
+        self.original()
+        saved = self.submit(auto=False)
+        args = self.second()
+        entry, = self.rpc("learnHints",args)["options"]
+        self.assertTrue(entry["exact"])
+        self.assertEqual(entry["id"],saved["sample"])
+        self.assertFalse(learning.matches(self.cat,self.library/"items"/args["uid"]))

@@ -39,6 +39,35 @@ function bindStudy(row){
   refresh()
 }
 function sampleAt(id){return study.samples.find(s=>s.id===id)}
+handlers.findSounds=line=>findSounds(+line)
+async function findSounds(line){
+  const host=$('#audioHints')
+  host.innerHTML='<small>正在本机核对相似片段…</small>'
+  try{
+    const {hint,options}=await api('learnHints',{...baseFields(),line})
+    if(!host.isConnected)return
+    const notice=hint==='silence'?'这一段是数字静音，请先核对起止位置。':hint==='music'?
+      '疑似音乐，也可能有歌声或对白。听到说话声时，请选「音乐中讲话」。':''
+    host.innerHTML=(notice?info(notice,true):'')+options.map((s,i)=>`<div class="paper stack tight wrap">
+      <div class="between">${pill(s.exact?'原音相同':'原音相似','neutral')}<small>${esc(cfg.soundKinds[s.kind])}</small></div>
+      <b>${esc(s.text)}</b><small>${esc(itemName(s.episode))} · ${partRange(s)}</small>
+      <small>${esc(s.basis)}</small>
+      <div class="actions">${btn('playStudy','对听样本','play','tiny',s.id)}
+      ${btn('tryStudy','采用建议','','tiny pale',i)}</div></div>`).join('')+
+      (options.length?'<small>采用后请核对内容，再保存本段。不会自动收录。</small>':notice?'':'<small>暂无相似样本，请回听原音。</small>')
+    host.options=options
+  }catch{
+    if(host.isConnected)host.innerHTML='<small>暂时无法比对，可回听后手动校对。</small>'
+  }
+}
+handlers.tryStudy=i=>{
+  const s=$('#audioHints').options[+i]
+  $('#soundKind').value=s.kind
+  $('#soundKind').onchange()
+  if(!nonSpeech(s.kind))$('#after').value=s.text
+  if(!$('#basis').value.trim())$('#basis').value='对听学习样本 · '+cfg.soundKinds[s.kind]
+  $('#soundKind').focus()
+}
 function studyState(s){
   return s.state==='withdrawn'?pill('已撤回','neutral'):s.state==='paused'?pill('已暂停','neutral'):
     s.auto?pill('允许自动复用'):pill('仅供参考','neutral')

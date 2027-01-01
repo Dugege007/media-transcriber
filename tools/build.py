@@ -27,7 +27,7 @@ TESTS = ("support.py", "test_assessment.py", "test_batch.py", "test_components.p
          "test_studio_release.py", "test_studio_speech.py", "test_video_learning_windows.py")
 DESK += ["recorder", "recording_notes", "wasapi", "programme", "player", "local_clock"]
 DESK += ["grouping","journal","resume","partial"]
-DESK += ["learning", "learn_audio"]
+DESK += ["learning", "learn_audio", "learn_hints"]
 DESK += ["record_store", "smart_recorder", "wave_match", "record_edit", "record_delivery"]
 STATIC += ["recorder.js", "recorder.css", "smart-recording.js", "record-review.js"]
 STATIC += ["learning.js"]

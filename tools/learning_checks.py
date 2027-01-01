@@ -9,7 +9,7 @@ from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"tests"))
-from test_learning import LearningFixture
+from test_learning import LearningFixture, softer
 from video_learning.desk import server
 from support import tracks
 
@@ -78,6 +78,24 @@ def collect(page, case, shots, original):
     page.evaluate("updated()")
 
 
+def compare(page,case,shots):
+    args = case.second(softer(case.raw[320000:817888]))
+    page.evaluate("updated()")
+    page.evaluate("uid=>openView('detail',{uid})",args["uid"])
+    page.click("#line1 [data-op=correct]")
+    page.click("[data-op=findSounds]")
+    page.locator("[data-op=tryStudy]").wait_for()
+    assert page.input_value("#soundKind")=="speech"
+    page.click("[data-op=playStudy]")
+    page.wait_for_function("()=>document.querySelector('#sample')?.currentTime>10.05")
+    capture(page,shots,"原音对听")
+    page.click("[data-op=tryStudy]")
+    assert page.input_value("#soundKind")=="prelude" and not page.is_checked("#learnSample")
+    page.keyboard.press("Escape")
+    assert case.app.detail(args["uid"])["rows"][0]["text"]=="仍需回听"
+    assert len(case.learned()["samples"])==2
+
+
 def verify(pw, args):
     c = LearningFixture()
     try:
@@ -96,6 +114,7 @@ def verify(pw, args):
                     page.on("pageerror",lambda e:errors.append(str(e)))
                     page.goto(f"http://{http.host}/#{http.token}")
                     collect(page,c,args.screens,original)
+                    compare(page,c,args.screens)
                     assert not errors, errors
             finally:
                 http.shutdown()
