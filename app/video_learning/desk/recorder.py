@@ -316,13 +316,28 @@ class Recorder:
             return self.status()
 
     def _record(self, target, path, opts, notes):
-        timer = threading.Timer(self.seconds, self.signal.set)
+        stop = self.signal
+        deadline = None
+
+        def expire():
+            # A timed wait can wake slightly early on Windows. Use the same
+            # monotonic clock as the PCM timeline, and honor a manual stop.
+            while not stop.is_set():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    stop.set()
+                    return
+                stop.wait(remaining)
+
+        timer = threading.Timer(self.seconds, expire)
         timer.daemon = True
 
         def started():
+            nonlocal deadline
             with self.lock:
                 if not self.signal.is_set():
                     self.started = self.last_peak = time.monotonic()
+                    deadline = self.started + self.seconds
                     self.info["state"] = "recording"
                     timer.start()
 

@@ -116,6 +116,20 @@ class Recording(Sandbox):
             wav.setpos(47999)
             self.assertEqual(wav.readframes(1), bytes(4))
 
+    def test_early_timer_wake_respects_recording_deadline_and_manual_stop(self):
+        timer = threading.Timer
+        with patch.object(recorder.threading,"Timer",side_effect=lambda seconds,fn:timer(.1,fn)):
+            self.start(limit=1)
+            result = self.wait()
+            self.assertEqual(result["state"],"saved")
+            with wave.open(result["path"]) as wav:
+                self.assertEqual(wav.getnframes(),48000)
+            self.ready.clear()
+            self.start(limit=10)
+            self.assertTrue(self.ready.wait(2))
+            self.assertFalse(self.device.signal.wait(.2))
+            self.assertLess(self.finish()["elapsed"],10)
+
     def test_setup_time_does_not_use_up_timer(self):
         proceed = threading.Event()
         def delayed(target, stop, receive, *, on_start, on_gap):
