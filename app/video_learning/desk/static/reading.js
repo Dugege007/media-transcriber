@@ -67,7 +67,7 @@ renderers.detail=()=>{
       ${playerView()}
       <div class="actions">
         ${d.has_audio?btn('local','本机处理','mic','tiny')+btn('online','转写服务','globe','tiny'):''}
-        ${btn('subtitle','导入字幕','upload','tiny')}</div>
+        ${btn('subtitle','导入字幕','upload','tiny')}${linkBtn('historyTimes','历次处理记录',d.id)}</div>
       ${d.url?.startsWith('https://')?`<a class="truncate" target="_blank" rel="noreferrer noopener" href="${esc(d.url)}">打开节目原链接 ↗</a>`:''}
     </section><section id="participants" class="sheet">${voicesView()}</section></div>
     <section class="sheet transcript"><div id="reader"></div></section></div>`

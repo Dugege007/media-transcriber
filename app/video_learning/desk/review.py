@@ -191,7 +191,8 @@ class Review:
                         config = self.app.online.vault.resolve(choice)
                         save(marker, {"request":secrets.token_hex(12)})
                         try:
-                            reply = validate(group, providers.review(config, GUIDE, group))
+                            with timing.call(advance,i+1,group["rows"][0]["line"],group["rows"][-1]["line"]):
+                                reply = validate(group, providers.review(config, GUIDE, group))
                         except providers.Declined:
                             save(marker, {"declined":True})
                             raise

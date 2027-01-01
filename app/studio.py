@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import time
 from pathlib import Path
 import sys
 
@@ -14,11 +15,12 @@ from video_learning.desk import APP_ID, assessment, batch, bridge, connections, 
 from video_learning.desk.remote import Worker  # noqa: E402
 from video_learning.desk.maintenance import apply_installation  # noqa: E402
 from video_learning.desk.service import Workspace, export  # noqa: E402
+from video_learning.desk.tasks import LIVE, Tasks  # noqa: E402
 
 VERSION = read(SCRIPTS/"video_learning"/"desk"/"version.json")["version"]
 RPC = ("componentPlan","verifyComponents","install","selectModel","local","preview","tasks","cancel","updates",
        "plan","send","reviewPlan","sendReview","applyReview","autoCorrect","testProfile","changeProfile",
-       "link","links","position")
+       "link","links","position","attempts")
 CONFIRM = ("send","sendReview","changeProfile","install","applyReview","autoCorrect")
 
 
@@ -172,13 +174,27 @@ def execute(a):
     if a.action=="import":
         count = 0 if a.speakers=="auto" else int(a.speakers) if a.speakers else None
         source = a.source if "://" in a.source or a.source.startswith("BV") else Path(a.source)
-        result = {}
-        def update(note, uid=None):
-            if uid:
-                result["id"] = uid
-        with library_gate(a.home), lock(a.state):
-            result["message"] = app.prepare(source,dict(series=a.series,speakers=count,lang=a.lang,
-                                                        mode="only" if a.only else "local"),update)
+        options = dict(series=a.series,speakers=count,lang=a.lang,mode="only" if a.only else "local")
+        # Only one writer may reconcile or update tasks.json. Do not start a
+        # persistent background server just to handle a synchronous import.
+        if server.active(worker.entry):
+            task_id = worker.submit(source, options)["task"]
+            while True:
+                job = next((j for j in worker.call("tasks", {}) if j["id"]==task_id),None)
+                require(job, "未找到任务回执，请核对工作台记录")
+                if job["state"] not in LIVE:
+                    break
+                time.sleep(.5)
+        else:
+            with library_gate(a.home), lock(app.catalog.base/"worker"), lock(a.state):
+                tasks = Tasks(app.catalog.base,background=False)
+                tasks.submit(source.name if isinstance(source,Path) else "链接导入",
+                             lambda progress: app.prepare(source,options,progress))
+                job = tasks.run_next()
+        result = dict(id=job["episode"],task=job["id"],message=job["message"],
+                      elapsed=job.get("elapsed"),lanes=job.get("lanes",[]))
+        if job["state"]!="done":
+            result.update(ok=False,error=job["message"])
         return result
 
 

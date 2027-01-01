@@ -26,6 +26,7 @@ TESTS = ("support.py", "test_assessment.py", "test_batch.py", "test_components.p
          "test_maintenance.py", "test_updates.py", "test_media.py", "test_studio_desk.py", "test_studio_profiles.py",
          "test_studio_release.py", "test_studio_speech.py", "test_video_learning_windows.py")
 DESK += ["recorder", "recording_notes", "wasapi", "programme", "player", "local_clock"]
+DESK += ["journal"]
 DESK += ["record_store", "smart_recorder", "wave_match", "record_edit", "record_delivery"]
 STATIC += ["recorder.js", "recorder.css", "smart-recording.js", "record-review.js"]
 CHROME = ("manifest.json sources.json open.js panel.html panel.css panel.mjs candidates.mjs audio.mjs "
@@ -154,6 +155,7 @@ def build(out, runtime_file=None, commit=None):
     source=base.copy()
     source.update({p:source_file(ROOT/p,ROOT) for p in
                    ("tools/build.py","tools/smoke.py","tools/browser_checks.py","tools/podcast_checks.py",
+                    "tools/transcription_checks.py",
                     "tools/installer.py","tools/installer.cs",
                     "tools/player.py","tools/player.cs","tools/clocks.cs","tools/clock_samples.cs")})
     source.update({"tests/"+f: source_file(ROOT/"tests"/f, ROOT) for f in TESTS})

@@ -18,7 +18,9 @@ def worker(app, path, opts, notes, *, expected_hash=None, evidence=None):
                 episode = uid
             update(message, uid)
 
-        progress.meter = update.meter
+        for hook in ("meter","stage","remember"):
+            if hasattr(update,hook):
+                setattr(progress,hook,getattr(update,hook))
         opts_extra = {"expected_hash": expected_hash} if expected_hash else {}
         result = app.prepare(path, opts, progress, **opts_extra)
         if expected_hash:
@@ -30,7 +32,9 @@ def worker(app, path, opts, notes, *, expected_hash=None, evidence=None):
             if evidence is not None:
                 evidence["track"] = tid
             if notes:
-                result += " · " + recording_notes.generate(app, episode, tid, progress)
+                from . import timing
+                with timing.stage(progress,"notes"):
+                    result += " · " + recording_notes.generate(app, episode, tid, progress)
                 if evidence is not None:
                     evidence["notes"] = True
         return result
@@ -49,7 +53,8 @@ def _read(path):
 
 
 def _task(row, job):
-    return dict(row, **job.get("recording", {}), task=job["id"], state=job["state"], episode=job.get("episode", ""),
+    times = {k:job[k] for k in ("elapsed","wait","lowerBound","interrupted") if k in job}
+    return dict(row, **times, **job.get("recording", {}), task=job["id"], state=job["state"], episode=job.get("episode", ""),
                 message=job["message"], updated=job.get("ended", job["created"]))
 
 

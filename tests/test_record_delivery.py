@@ -70,6 +70,7 @@ class Delivery(Sandbox):
         self.notes.assert_called_once()
         job = next(v for v in rows.values() if v["mode"]=="notes")
         self.assertEqual((job.get("state"),job.get("track"),job.get("notes")), ("done","chosen",True), job)
+        self.assertGreaterEqual(job["elapsed"],0)
         for i in range(105):
             self.app.tasks.submit(str(i),lambda progress: "ok")
         self.app.tasks.queue.join()
@@ -81,6 +82,7 @@ class Delivery(Sandbox):
             reused = again.deliver(self.uid,self.view["revision"],self.view["current"],{"mode":"notes"},True)
             self.assertTrue(reused["reused"])
             self.assertEqual(reused["task"], job["task"])
+            self.assertEqual(reused["elapsed"],job["elapsed"])
         self.assertFalse(again.app.tasks.busy())
 
     def test_failed_enqueue_and_unknown_receipt_require_decision(self):

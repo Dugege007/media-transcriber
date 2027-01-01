@@ -175,7 +175,11 @@ class Online:
                     config = self.vault.resolve(lane)
                     save(marker, {"request": secrets.token_hex(12)})
                     try:
-                        value = transcribe(pcm.getvalue(), config)
+                        with timing.call(advance,i+1,a,b):
+                            value = transcribe(pcm.getvalue(), config)
+                    except Cancelled:
+                        save(marker, {"declined": True})
+                        raise
                     except Declined:
                         save(marker, {"declined": True})
                         raise
@@ -197,16 +201,16 @@ class Online:
             require(digest(encoded(lanes)) == signature, "配置或回执已变更，请重新确认发送范围")
             require(acknowledge is True or not any(c["pending"] for c in lanes),
                     "此前可能已经计费，请核对后手动授权")
-            def run(lane):
+            meters = [timing.measure(progress, c, cuts[-1][1], len(cuts), density) for c in lanes]
+            def run(lane, meter):
                 token = core.progress.set(progress)
                 try:
-                    with timing.measure(progress, lane, cuts[-1][1], len(cuts), density) as advance:
+                    with meter as advance:
                         progress("正在转写 · "+lane["name"])
                         if lane["provider"] == "local":
                             model = Path(self.components.models()[lane["model"]])
                             if len(lanes) == 1:
-                                native = tracks.transcribe(folder, language, model, diarization=version, meter=advance)
-                                return speakers.annotate(folder, native["track"], version) if version else native
+                                return tracks.transcribe(folder, language, model, diarization=version, meter=advance)
                             return tracks.transcribe(folder, language, model, slices=cuts, meter=advance)
                         return self._remote(folder, wav, cuts, lane, progress, advance)
                 finally:
@@ -219,7 +223,7 @@ class Online:
                     child(folder, "remote-asr", lane["job"]).mkdir(parents=True, exist_ok=True)
             results, failures = [], []
             with ThreadPoolExecutor(max_workers=len(lanes)) as pool:
-                futures = [pool.submit(run, c) for c in lanes]
+                futures = [pool.submit(run, c, meter) for c,meter in zip(lanes,meters)]
                 for lane, future in zip(lanes, futures):
                     try:
                         results.append(future.result())
@@ -231,5 +235,9 @@ class Online:
             require(not failures, "。".join(failures)+"。已完成分段保留，重新选择服务可继续")
             progress("核对整期覆盖范围")
             if len(lanes) == 1 and lanes[0]["provider"] == "local":
+                if version:
+                    with timing.stage(progress,"align"):
+                        return speakers.annotate(folder, results[0]["track"], version)
                 return results[0]
-            return reconcile.draft(folder, cuts, lanes, results, version)
+            with timing.stage(progress,"combine"):
+                return reconcile.draft(folder, cuts, lanes, results, version)

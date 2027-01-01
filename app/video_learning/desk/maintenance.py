@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from .. import jobs
 from ..core import Problem, child, digest, encoded, fingerprint, lock, read, require, save
-from . import components, library_gate, storage_dir
+from . import components, journal, library_gate, storage_dir
 
 RECEIPT = ".media-transcriber-install.json"
 MANAGER = "维护音视频转写助手.exe"
@@ -281,12 +281,13 @@ def library_details(home):
     metadata = storage_dir(home)
     data = read(child(metadata, "catalog.json"))
     require(data.get("format") == 1, "不能确认资料库格式")
-    expected = {"catalog.json", "tasks.json", ".lock", "service-times.jsonl", "worker/.lock"}
+    expected = {"catalog.json", "tasks.json", ".lock", journal.SUMMARY, "worker/.lock", journal.EVENTS}
     counts = {"节目": len(data["episodes"]), "笔记": len(data["notes"]), "人物": len(data["people"]),
               "稿件": 0, "原件副本": 0, "在线记录": 0}
     inventory = files(home)
     for rel, path in inventory.items():
-        if rel.startswith(metadata.name + "/") and rel.split("/", 1)[1] in expected:
+        if rel.startswith(metadata.name + "/") and (rel.split("/", 1)[1] in expected or
+                                                    journal.VOLUME.fullmatch(rel.split("/", 1)[1])):
             continue
         parts = rel.split("/")
         require(len(parts) >= 3 and parts[0] == "items" and parts[1] in data["episodes"] and

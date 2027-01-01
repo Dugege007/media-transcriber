@@ -1,7 +1,7 @@
 """Convert, compare and correct timestamped transcripts without losing the original."""
 from __future__ import annotations
 
-from contextlib import contextmanager, ExitStack
+from contextlib import contextmanager, ExitStack, nullcontext
 from difflib import SequenceMatcher
 import html
 import json
@@ -298,9 +298,10 @@ def transcribe(folder, language="auto", model=None, *, window=None, diarization=
                     out.writeframes(wav.readframes(stop-start))
                 if model_arg is None:
                     model_arg = aliases.enter_context(model_argument(model,cache,identity[1],windows=os.name=="nt"))
-                run([exe, "-m", model_arg, "-f", clip.name, "-t", str(min(6, os.cpu_count() or 2)),
-                     "-l", language, "-osrt", "-of", token, "-np"], timeout=3600,
-                    cwd=cache, label=f"本地转写 {index}/{len(endpoints)-1} · {stamp(offset)}")
+                with meter.call(index,offset,stop/rate) if hasattr(meter,"call") else nullcontext():
+                    run([exe, "-m", model_arg, "-f", clip.name, "-t", str(min(6, os.cpu_count() or 2)),
+                         "-l", language, "-osrt", "-of", token, "-np"], timeout=3600,
+                        cwd=cache, label=f"本地转写 {index}/{len(endpoints)-1} · {stamp(offset)}")
                 srt = child(cache, token+".srt")
                 require(srt.is_file(), "转写程序没有输出字幕")
                 raw = srt.read_text(encoding="utf-8-sig")

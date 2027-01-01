@@ -1,10 +1,8 @@
 """Per-service elapsed time and measured coverage. No transcript, account ID or URL in logs."""
 from contextlib import contextmanager
-import json
 import statistics
-import time
 
-from ..core import Problem, child
+from ..core import Problem
 from .catalog import now
 
 
@@ -16,7 +14,7 @@ def _weight(seconds, parts, density):
 def display(row, clock):
     out = dict(row)
     if row["state"] == "running":
-        out["elapsed"] = round(max(0, clock-row["startTime"]), 1)
+        out["elapsed"] = round(max(0, clock-row["startTime"]), 3)
     measured = row["covered"]
     estimate = row.get("estimate")
     if estimate and row["state"] == "running" and measured < row["length"]:
@@ -25,38 +23,62 @@ def display(row, clock):
         measured += min((row["next"]-measured)*.92, elapsed*row["length"]/estimate)
     out["percent"] = (100 if row["state"] == "done" else
                       min(99, int(100*measured / max(row["length"], .001))))
-    out["predicted"] = out["percent"] > int(100*row["covered"]/max(row["length"], .001))
+    out["predicted"] = row["state"]=="running" and out["percent"] > int(100*row["covered"]/max(row["length"], .001))
     return out
 
 
+def error_code(exc):
+    if isinstance(exc, TimeoutError):
+        return "timeout"
+    if isinstance(exc, OSError):
+        return "storage"
+    if isinstance(exc, Problem):
+        if "超出语音" in str(exc):
+            return "timestamp"
+        if "超时" in str(exc):
+            return "timeout"
+        if "计费" in str(exc):
+            return "billing_unknown"
+        return "invalid_result"
+    return "internal"
+
+
 class Meter:
-    def __init__(self, owner, task, config, length, parts, density):
+    """Reserve stable lane numbers in plan order, before concurrent execution."""
+    def __init__(self, owner, task, config, length, parts, density=1):
         self.owner, self.task = owner, task
-        self.sample = dict(provider=config["provider"], model=config["model"],
-                           length=length, parts=parts, density=round(density, 3))
         self.weight = _weight(length, parts, density)
-        self.row = dict(**self.sample, name=config["name"], covered=0, next=length/parts,
-                        count=0, reused=0, elapsed=0, state="running", started=now(),
-                        startTime=time.time(), pieceTime=time.time())
+        with owner.mutex:
+            lanes = task.setdefault("lanes", [])
+            self.row = dict(provider=config["provider"], model=config["model"], name=config["name"],
+                            unit="rows" if config["provider"]=="review" else "seconds",
+                            length=length, parts=parts, density=round(density,3), lane=len(lanes)+1,
+                            covered=0, next=length/parts, count=0, verified=0, calls=0, reused=0,
+                            state="waiting")
+            lanes.append(self.row)
         self.rates = []
-        self.last = time.monotonic()
-        self.start = self.last
+
+    def event(self, name, **fields):
+        self.owner.journal.write(self.task, name, row=self.row, **fields)
 
     def __enter__(self):
         with self.owner.mutex:
+            self.owner.check(self.task)
             rows = [r for t in self.owner.history for r in t.get("lanes", [])
                     if r["state"] == "done" and r["provider"] == self.row["provider"] and
-                    r["model"] == self.row["model"] and not r["reused"] and r["elapsed"] > 0]
-            self.rates = [r["elapsed"]/_weight(r["length"], r["parts"], r["density"]) for r in rows[:12]]
+                    r["model"] == self.row["model"] and not r.get("reused") and (r.get("elapsed") or 0) > 0]
+            self.rates = [r["elapsed"]/_weight(r["length"],r["parts"],r.get("density",1)) for r in rows[:12]]
             if self.rates:
                 self.row["estimate"] = round(statistics.median(self.rates)*self.weight, 2)
-            self.task.setdefault("lanes", []).append(self.row)
-            self.owner.save()
+            self.last = self.start = self.owner.clock()
+            self.row.update(state="running", started=now(), startTime=self.start,
+                            pieceTime=self.start, elapsed=0)
+            self.event("lane_start")
+            self.owner.persist(self.task)
         return self
 
     def begin(self, count, first_end):
         with self.owner.mutex:
-            self.sample["parts"] = count
             self.row.update(parts=count, next=first_end)
             self.weight = _weight(self.row["length"], count, self.row["density"])
             if self.rates:
@@ -64,40 +86,79 @@ class Meter:
 
     def __call__(self, count, covered, following, reused=False):
         with self.owner.mutex:
-            current = time.monotonic()
+            current = self.owner.clock()
             row = self.row
             if not reused and covered > row["covered"]:
                 self.rates.append((current-self.last)/_weight(covered-row["covered"], 1, row["density"]))
                 row["estimate"] = round(statistics.median(self.rates[-12:])*self.weight, 2)
             self.last = current
-            row.update(count=count, covered=covered, next=following, pieceTime=time.time(),
-                       reused=row["reused"]+int(reused), elapsed=round(current-self.start, 2))
-            if self.task["state"] == "stopping":
-                from .tasks import Cancelled
-                raise Cancelled("已停止，已完成的分段会保留")
+            row.update(count=count, verified=count, covered=covered, next=following, pieceTime=current,
+                       reused=row["reused"]+int(reused), elapsed=round(current-self.start, 3))
+            self.event("progress", verified=count, covered=covered, reused=row["reused"])
+            self.owner.check(self.task)
+
+    @contextmanager
+    def call(self, part, begin, end, attempt=0):
+        with self.owner.mutex:
+            self.owner.check(self.task)
+            row = self.row
+            row["calls"] += 1
+            if attempt:
+                row["repairs"] = row.get("repairs",0)+1
+            start = self.owner.clock()
+            details = dict(part=part, begin=begin, end=end, attempt=attempt, number=row["calls"])
+            self.event("call_start", **details)
+        code = ""
+        try:
+            yield
+        except Exception as exc:
+            code = error_code(exc)
+            raise
+        finally:
+            with self.owner.mutex:
+                if code:
+                    row.update(problemPart=part, problemAt=begin, code=code)
+                self.event("call_end", **details, code=code, elapsed=round(self.owner.clock()-start,3))
+
+    def issue(self, part, at, overrun, resolved=False):
+        with self.owner.mutex:
+            self.event("repaired" if resolved else "invalid_part", part=part, begin=at, overrun=overrun)
+            if not resolved:
+                self.row.update(problemPart=part, problemAt=at, overrun=overrun)
+            else:
+                for field in ("problemPart","problemAt","overrun","code"):
+                    self.row.pop(field, None)
 
     def __exit__(self, kind, exc, trace):
         with self.owner.mutex:
             state = "done" if kind is None else "cancelled" if self.task["state"] == "stopping" else "failed"
-            self.row.update(ended=now(), elapsed=round(time.monotonic()-self.start, 3), state=state)
+            row = self.row
+            row.update(ended=now(), elapsed=round(self.owner.clock()-self.start, 3), state=state)
             if kind:
-                self.row["message"] = str(exc) if isinstance(exc, Problem) else "未完成，请检查该服务"
-            self.owner.save()
-            report = dict(self.sample, task=self.task["id"])
-            for field in ("name", "started", "ended", "state", "elapsed", "count", "covered", "reused"):
-                report[field] = self.row[field]
-            try:
-                path = child(self.owner.file.parent, "service-times.jsonl")
-                with path.open("a", encoding="utf-8") as stream:
-                    stream.write(json.dumps(report, ensure_ascii=False)+"\n")
-            except (OSError, Problem):
-                self.row["logIssue"] = True  # timing is also persisted on the task
+                row["message"] = str(exc) if isinstance(exc, Problem) else "未完成，请检查该服务"
+                row.setdefault("code", "cancelled" if state=="cancelled" else error_code(exc))
+                if "计费" in row["message"]:
+                    row["billingUnknown"] = True
+            self.owner.persist(self.task)
+            self.event("lane_end")
+
+
+def measure(progress, config, length, parts, density=1):
+    from contextlib import nullcontext
+    if hasattr(progress, "meter"):
+        return progress.meter(config, length, parts, density)
+    return nullcontext(lambda *_: None)
+
+
+def call(meter, part, begin, end):
+    from contextlib import nullcontext
+    return meter.call(part,begin,end) if hasattr(meter,"call") else nullcontext()
 
 
 @contextmanager
-def measure(progress, config, length, parts, density=1):
-    if hasattr(progress, "meter"):
-        with progress.meter(config, length, parts, density) as advance:
-            yield advance
-    else:
-        yield lambda *_: None
+def stage(progress, name):
+    if not hasattr(progress, "stage"):
+        yield
+        return
+    with progress.stage(name):
+        yield

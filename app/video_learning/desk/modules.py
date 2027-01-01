@@ -99,7 +99,10 @@ class Modules:
                 return self.worker.call("cancel",{"task":task})
             row = next((r for r in self.worker.call("tasks",{}) if r["id"]==task),None)
             require(row, "任务不存在或已超出历史范围")
-            return {k:row[k] for k in ("id","state","episode","message")}
+            fields = ("id","state","episode","message","elapsed","wait","lowerBound","interrupted")
+            safe = ("lane","state","elapsed","lowerBound","calls","reused","verified","parts")
+            return {k:row[k] for k in fields if k in row} | {
+                "lanes":[{k:r[k] for k in safe if k in r} for r in row.get("lanes", [])]}
         uid, tid = args["uid"], args.get("track")
         self.check(uid)
         if action=="export":

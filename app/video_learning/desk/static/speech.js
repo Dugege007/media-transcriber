@@ -1,6 +1,6 @@
 'use strict'
 const cfgRef = c=>({id:c.id,revision:c.revision})
-const speechLabel = c=>c.provider==='local'?'本机运行':cfg.cloud.services[c.provider].label
+const speechLabel = c=>c.provider==='local'?'本机运行':cfg.cloud.services[c.provider]?.label||'在线服务'
 const configById = id=>[...cfg.cloud.options,...cfg.cloud.profiles].find(r=>r.id===id)
 const speechMark = c=>c.provider==='local'?'W':({doubao:'豆',bailian:'千',openai:'O',review:'AI'})[c.provider]||'云'
 function serviceTile(c, select=false){
@@ -144,28 +144,97 @@ handlers.online=async()=>{
   all('[name=asr]').forEach(el=>el.onchange=sync)
   sync()
 }
-function elapsed(s){
-  return s>=60?time(s):s.toFixed(s<10?1:0)+' 秒'
+function elapsed(s) {
+  if(!Number.isFinite(s))return '未记录'
+  if(s>0&&s<1)return '不足 1 秒'
+  const n=Math.max(0,Math.round(s)),h=Math.floor(n/3600),m=Math.floor(n%3600/60)
+  return [h?h+' 小时':'',m||h?m+' 分':'',n%60+' 秒'].filter(Boolean).join(' ')
+}
+const stageLabels={prepare:'入库和音轨',audio:'提取音轨',speakers:'自动分人',fixed:'指定人数分人',align:'发言对齐',combine:'合成',save:'保存',match:'人物比对',notes:'整理笔记',validate:'检查计划'}
+function used(r){
+  if(['waiting','skipped'].includes(r.state))return '未启动'
+  if(!Number.isFinite(r.elapsed))return r.interrupted?'未知':'未记录'
+  return (r.lowerBound?'至少 ':'')+elapsed(r.elapsed)
+}
+function taskTiming(t){
+  if(t.state==='queued')return '已排队 '+elapsed(t.wait)
+  if(t.state==='cancelled'&&!t.started&&Number.isFinite(t.wait))return '排队 '+elapsed(t.wait)+' · 未启动'
+  return (active(t)?'已用 ':'本次用时 ')+used(t)+(t.wait>=1?' · 排队 '+elapsed(t.wait):'')
+}
+function laneStatus(r){
+  if(r.interrupted)return '已中断'
+  if(r.code==='timeout')return '超时'
+  return ({failed:'失败',cancelled:'已停止',waiting:'等待',skipped:'未启动',done:'完成',running:'已用'})[r.state]||'待核'
+}
+function laneName(r, rows) {
+  const model=r.model&&!r.name.includes(r.model)?' · '+r.model:''
+  const order=rows.length>1?'第 '+(r.lane||rows.indexOf(r)+1)+' 路 · ':''
+  return order+r.name+model
 }
 function progressLanes(t){
-  const lanes=t.lanes.map((r,i)=>({...r,index:i})).sort((a,b)=>a.percent-b.percent||b.elapsed-a.elapsed)
+  const lanes=t.lanes.map((r,i)=>({...r,lane:r.lane||i+1})).sort((a,b)=>a.percent-b.percent||(b.elapsed||0)-(a.elapsed||0))
   return `<div class="meters">${lanes.map(r=>{
     const timing=r.state==='running'&&r.estimate?' · 预计总耗时 '+elapsed(r.estimate):''
-    const pieces=`${r.count} / ${r.parts} 段${r.reused?' · 复用 '+r.reused+' 段':''}`
-    const label=[r.name,r.provider==='local'?'本机':cfg.cloud.services[r.provider]?.label,r.model,pieces,'已用 '+elapsed(r.elapsed)+timing,r.message].filter(Boolean).join(' · ')
-    return `<button class="meter" type="button" aria-label="${esc(label)}" ${attr('laneInfo',t.id+','+r.index)}>
-      <span class="truncate"><i class="swatch lane${r.index%4}"></i>${esc(r.name)}</span>
-      <span class="meterTrack" role="progressbar" aria-label="${esc(r.name)}" aria-valuenow="${r.percent}" aria-valuemin="0" aria-valuemax="100"><i class="lane${r.index%4}" style="width:${r.percent}%"></i></span>
-      <b>${r.predicted?'约 ':''}${r.percent}%</b><span>${r.state==='failed'?'失败':r.state==='cancelled'?'已停':elapsed(r.elapsed)}</span></button>`
+    const pieces=`${r.count} / ${r.parts} ${r.unit==='rows'?'批':'段'}${r.reused?' · 复用 '+r.reused+' 段':''}`
+    const name=laneName(r,lanes),status=laneStatus(r),duration=used(r)
+    const label=[name,speechLabel(r),pieces,status,duration+timing,r.message].filter(Boolean).join(' · ')
+    return `<button class="meter" type="button" aria-label="${esc(label)}" ${attr('laneInfo',t.id+','+r.lane)}>
+      <span class="wrap"><i class="swatch lane${r.lane-1}"></i>${esc(name)}</span>
+      <span class="meterTrack" role="progressbar" aria-label="${esc(name)}" aria-valuenow="${r.percent}" aria-valuemin="0" aria-valuemax="100"><i class="lane${r.lane-1}" style="width:${r.percent}%"></i></span>
+      <b>${r.predicted?'约 ':''}${r.percent}%</b>
+      <span class="laneTime"><span class="${r.state==='failed'?'laneFail':''}">${status}</span>${r.state==='skipped'?'':' · '+duration}</span>
+    </button>`
   }).join('')}</div>`
 }
+function timeDetail(r){
+  const stamp=s=>esc(new Date(s).toLocaleString('zh-CN',{hour12:false}))
+  return `<div>${r.started?'开始 '+stamp(r.started):'开始未记录'} · ${r.ended?'结束 '+stamp(r.ended):active(r)?'进行中':'结束未记录'}</div>`
+}
+function laneDetail(r, rows){
+  const unit=r.unit==='rows'?'批':'段'
+  const count=r.verified==null?'已处理 '+r.count:'已校验 '+r.verified
+  return `<div class="paper stack tight wrap"><strong>${esc(laneName(r,rows))}</strong>
+    <div>${laneStatus(r)} · ${used(r)}${r.state==='running'&&r.estimate?' · 预计总耗时 '+elapsed(r.estimate):''}</div>
+    <small>${esc(speechLabel(r))} · ${esc(r.model)} · ${count} / ${r.parts} ${unit} · 复用 ${r.reused||0} ${unit}</small>
+    ${timeDetail(r)}
+    ${r.calls!=null?`<div>调用 ${r.calls} 次${r.repairs?' · 其中局部修复 '+r.repairs+' 次':''}</div>`:''}
+    ${r.problemPart?`<div>问题${unit} ${r.problemPart}${r.unit!=='rows'?' · '+time(r.problemAt):''}${r.overrun?' · 越界 '+r.overrun.toFixed(2)+' 秒':''}</div>`:''}
+    ${r.billingUnknown?info('发送结果待核，可能已计费。'):''}
+    ${r.message?info(r.message):''}</div>`
+}
 handlers.laneInfo=value=>{
-  const [id,index]=value.split(','),r=tasks.find(x=>x.id===id)?.lanes[index]
-  if(!r)return
-  popup('服务进度',`<h3>${esc(r.name)}</h3><small>${esc(speechLabel(r))} · ${esc(r.model)}</small>
-    <div class="paper stack tight"><b>${esc(jobStates[r.state])} · ${r.predicted?'约 ':''}${r.percent}%</b>
-    <div>已完成 ${r.count} / ${r.parts} 段 · 复用 ${r.reused} 段</div>
-    <div>用时 ${elapsed(r.elapsed)}${r.state==='running'&&r.estimate?' · 预计总耗时 '+elapsed(r.estimate):''}</div></div>
-    ${r.message?info(r.message):''}
-    <small>进度按已处理的音频时长或审校行数计算。标「约」的部分根据历史耗时与当前速度估算，实际完成以返回结果为准。</small>`)
+  const [id,no]=value.split(','),t=tasks.find(x=>x.id===id)
+  const r=t?.lanes.find((row,i)=>(row.lane||i+1)===Number(no))
+  if(r)popup('服务进度',laneDetail(r,t.lanes)+'<small>标“约”的百分比按当前速度估算，最终以通过校验的结果为准。</small>')
+}
+function attemptDetail(t){
+  return `<div class="stack tight wrap"><b>${taskTiming(t)}</b>${timeDetail(t)}
+    <small>任务 ${esc(t.id)}${t.parentTask?' · 接续 '+esc(t.parentTask):''}</small>
+    ${(t.stages||[]).map(s=>`<div class="between"><span>${esc(stageLabels[s.name]||s.name)}</span><span>${used(s)}</span></div>`).join('')}
+    ${(t.lanes||[]).map(r=>laneDetail(r,t.lanes)).join('')}
+    ${t.message?info(t.message,t.state==='done'):''}
+    ${t.logIssue?info('日志未完整保存，请检查资料库空间。'):''}</div>`
+}
+handlers.taskInfo=id=>{
+  const t=tasks.find(x=>x.id===id)
+  if(t)popup('本次用时',attemptDetail(t)+linkBtn('diagnosis','导出脱敏诊断摘要',t.id))
+}
+handlers.diagnosis=async task=>{
+  const data=await api('diagnosis',{task})
+  const a=document.createElement('a')
+  a.download='任务诊断-'+task+'.json'
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}))
+  a.click()
+  setTimeout(()=>URL.revokeObjectURL(a.href),10000)
+}
+handlers.historyTimes=async uid=>{
+  const rows=await api('attempts',{uid})
+  popup('历次处理记录',rows.length?rows.map((t,i)=>`<details class="paper" ${!i?'open':''}>
+    <summary>${esc(date(t.created||t.at))} · ${esc(t.interrupted?'已中断':jobStates[t.state]||'待核')} · ${taskTiming(t)}</summary>
+    ${attemptDetail(t)}</details>`).join(''):info('暂无本期处理记录。',true))
+}
+handlers.retryLogs=async()=>{
+  const r=await api('retryLogs')
+  say(r.remaining?'仍有日志未保存，请检查空间或写入权限。':'已重试保存可恢复的日志。')
+  await poll()
 }

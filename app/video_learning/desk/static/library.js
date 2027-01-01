@@ -254,9 +254,12 @@ renderers.queue=()=>{
   const back=learningGoals[cfg.tutorial]?btn('nav','继续引导','library','tiny pale','library'):''
   page.innerHTML=heading('处理任务','按任务排队，同一任务内多路并行。进度从慢到快排列，悬停或轻触可看详情。',`<div class="actions">${back}${btn('refresh','刷新','','tiny')}</div>`)+
     (tasks.length?`<div class="stack">${tasks.map(t=>`<article class="sheet">
-      <div class="between"><div class="row grow">${ill(t.state==='done'?'check':active(t)?'clock':'queue')}
+      <div class="between taskHead"><div class="row grow">${ill(t.state==='done'?'check':active(t)?'clock':'queue')}
       <div class="name"><h3>${esc(t.title)}</h3><small>${date(t.created)}</small></div></div>
-      ${pill(jobStates[t.state]||t.state,t.state==='failed'?'fail':active(t)?'wait':t.state==='done'?'':'neutral')}</div>
+      <div class="actions">${linkBtn('taskInfo',taskTiming(t),t.id)}
+      ${pill(t.interrupted?'已中断':jobStates[t.state]||t.state,t.state==='failed'?'fail':active(t)?'wait':t.state==='done'?'':'neutral')}</div></div>
+      ${t.logIssue?`<div class="alert">日志未完整保存，请检查磁盘与权限。${linkBtn('retryLogs','重试补记')}</div>`:''}
+      ${t.archiveDue&&t===tasks[0]?info('诊断日志已达到 5 卷，请按需归档。',true):''}
       ${t.lanes?.length?progressLanes(t):t.state==='running'?'<div class="bars"></div>':''}
       <div class="between"><p class="muted wrap">${esc(t.message)}</p>
       <div class="actions">${['queued','running'].includes(t.state)?btn('cancel','停止','stop','tiny',t.id):''}

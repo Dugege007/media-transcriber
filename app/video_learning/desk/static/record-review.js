@@ -85,7 +85,7 @@ const recordReview=(()=>{
     panel.innerHTML=`<div class="stack tight">
       <div class="between"><b>确认录后处理</b>${linkBtn('smBack','刷新回执')}</div>
       ${rows.map(r=>`<div class="smReceipt"><b>${esc(names[r.mode]||'待核对')}</b>
-        · ${esc(r.message)}${r.task?`<small>任务 ${esc(r.task)}${r.track?' · 文字版本 '+esc(r.track):''}</small>`:''}
+        · ${esc(r.message)}${r.task?`<small>用时 ${used(r)} · 任务 ${esc(r.task)}${r.track?' · 文字版本 '+esc(r.track):''}</small>`:''}
         ${['failed','cancelled'].includes(r.state)?btn('smRetry','重试此步骤','','tiny',r.key):''}</div>`).join('')}
       ${rows.some(r=>r.task)?linkBtn('recQueue','查看处理任务'):''}
       <div class="between"><select id="smMode" aria-label="录后处理方式">${choices(modes,d.options.mode)}</select>

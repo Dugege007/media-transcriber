@@ -97,8 +97,9 @@ class Workspace:
             self.components.ensure("downloader")
         sid = series_of(self.catalog.load(), options.get("series",""))
         progress("正在核验原件")
-        item = jobs.prepare(self.home, source, audio_index=options.get("audio_index",0),
-                            expected_hash=expected_hash)
+        with timing.stage(progress,"prepare"):
+            item = jobs.prepare(self.home, source, audio_index=options.get("audio_index",0),
+                                expected_hash=expected_hash)
         uid = item["id"]
         if tab_hash:
             folder = jobs.directory(self.home,uid)
@@ -132,11 +133,20 @@ class Workspace:
         with lock(folder):
             info = jobs.status(folder)
             require(info["languages"], "未找到声音轨道")
+            if mode == "local":
+                model_name = options.get("model") or self.components.model
+                require(isinstance(model_name,str) and model_name, "本期已保留。请先在设置中配置本地转写模型")
+                local = dict(provider="local", model=model_name, name="本机 Whisper "+model_name)
+                meter = timing.measure(progress, local, info["duration"], 1)
             if not (folder/"audio.json").is_file():
-                src, meta = jobs.source_media(folder)
-                sound = media.extract_audio(src, meta, child(folder, "audio.wav"))
-                immutable(child(folder,"audio.json"), dict(sound,media=meta["sha256"]))
-            seg = speakers.diarize(folder,count) if count is not None else None
+                with timing.stage(progress,"audio"):
+                    src, meta = jobs.source_media(folder)
+                    sound = media.extract_audio(src, meta, child(folder, "audio.wav"))
+                    immutable(child(folder,"audio.json"), dict(sound,media=meta["sha256"]))
+            seg = None
+            if count is not None:
+                with timing.stage(progress,"speakers"):
+                    seg = speakers.diarize(folder,count)
             if mode == "only":
                 message = "已保存 Ogg 片段和音轨" if tab_recording else "已保存原件和音轨"
                 return message+(f" · 分出 {seg['count']} 人" if seg else "")
@@ -148,21 +158,20 @@ class Workspace:
                 source_tid = tid
             else:
                 plan = tracks.conversation_plan(seg, info["duration"])
-                model_name = options.get("model") or self.components.model
-                model = choose_model(self.components, model_name)
-                self.components.ensure("whisper",model_name)
-                local = dict(id="local", provider="local", model=model_name,
-                             name="本机 Whisper "+model_name)
-                with timing.measure(progress, local, info["duration"], 1) as advance:
+                with meter as advance:
+                    model = choose_model(self.components, model_name)
+                    self.components.ensure("whisper",model_name)
                     transcript = tracks.transcribe(folder,options.get("lang","auto"),model,
                                                    diarization=plan, meter=advance)
                 source_tid = transcript["track"]
             pending = 0
             if seg:
-                result = speakers.annotate(folder,source_tid,seg["diarization"])
+                with timing.stage(progress,"align"):
+                    result = speakers.annotate(folder,source_tid,seg["diarization"])
                 source_tid, pending = result["track"], result.get("pending",0)
         # On retranscription protect the selected version. Only explicit alignment advances it.
-        selected = self.catalog.attach(uid,source_tid,replace=tid if mode == "align" else None)
+        with timing.stage(progress,"save"):
+            selected = self.catalog.attach(uid,source_tid,replace=tid if mode == "align" else None)
         if selected["selected"] != source_tid:
             return "新稿已另存。原版仍在使用，可从版本列表切换"
         if seg:
@@ -172,7 +181,8 @@ class Workspace:
                 prefix += "，与指定人数不符"
             if d["series"] and not d["labels"]:
                 progress("比对同系列已确认样本")
-                matched = self.catalog.match(uid,source_tid,d["rev"])
+                with timing.stage(progress,"match"):
+                    matched = self.catalog.match(uid,source_tid,d["rev"])
                 n = sum(r["status"]=="auto" for r in matched["matches"].values())
                 prefix += f" · 匹配 {n} 人"
             return prefix+f" · {pending} 行归属待核"
@@ -247,12 +257,14 @@ class Workspace:
             with lock(self.components.path):
                 result = self.online.execute(folder,version,ticket,update,acknowledge)
             tid = result["track"]
-            selected = self.catalog.attach(uid,tid)
+            with timing.stage(update,"save"):
+                selected = self.catalog.attach(uid,tid)
             if version and selected["selected"] == tid:
                 current = self.catalog.detail(uid)
                 if current["series"] and not current["labels"]:
                     update("比对同系列已确认样本")
-                    self.catalog.match(uid,tid,current["rev"])
+                    with timing.stage(update,"match"):
+                        self.catalog.match(uid,tid,current["rev"])
             if selected["selected"] != tid:
                 return "已另存，保留原有底稿。请在版本中切换到新稿"
             if result["engine"] == "joint-asr":
@@ -353,6 +365,8 @@ class Workspace:
                    "selectModel": self.components.set_model,
                    "links": self.links, "link": lambda url,options:self.submit_source(url,options),
                    "export": lambda uid,tid,fmt:{"content":export(self.home,uid,tid,fmt)},
-                   "tasks": self.tasks.list, "cancel": self.tasks.cancel}
+                   "tasks": self.tasks.list, "cancel": self.tasks.cancel,
+                   "attempts": self.tasks.attempts, "retryLogs": self.tasks.retry_logs,
+                   "diagnosis": self.tasks.diagnosis}
         require(action in methods and isinstance(data,dict), "请求无效")
         return methods[action](**data)
