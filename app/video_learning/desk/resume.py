@@ -3,12 +3,13 @@ from pathlib import Path
 
 from .. import core, fragments, jobs, speakers, tracks, windows
 from ..core import Problem, digest, encoded, lock, require
-from . import timing
+from . import partial, timing
 
 
 def previous(tasks, task):
     job = next((item for item in tasks.list() if item["id"]==task),None)
-    require(job and job.get("episode") and job["state"] in ("failed","cancelled"),
+    require(job and job.get("episode") and job["state"] in ("failed","cancelled")
+            and job.get("attemptKind")!="part",
             "请从最近的失败或已停止任务查看恢复计划")
     return job
 
@@ -80,23 +81,26 @@ def start(app, task, signature, *, draft=False, ordinary=False):
                     require(p.get("ordinary"),"请先检查普通转写的切点和缓存")
                     p.update(p["ordinary"],version=None)
                 require(p["signature"]==signature,"恢复计划有变化，请重新核验缓存")
-                if not draft:
+                ready = not ordinary and p["problems"] and p["reusable"] and not p["missing"]
+                if not (draft or ready):
                     app.components.ensure("whisper",p["model"])
                 app.preserve(uid)
             model=Path(app.components.models()[p["model"]])
-            if draft:
+            if draft or ready:
                 with timing.stage(update,"save"):
                     plan,_,_=locate(folder,job["lanes"][0],fragments.inputs(folder,model,core.tool("whisper-cli")))
                     require(plan.preview()["signature"]==signature,"检查期间分片已变化，请重新核对")
                     result,n=plan.draft()
-                    app.catalog.attach(uid,result["track"])
-                    return f"另存待核草稿 · {n} 段未识别，已在文中标记。可在版本列表中打开回听"
+                    chosen=app.catalog.attach(uid,result["track"])
+                    return "已复用缓存，未重复识别。"+partial.delivered(update,result["track"],n,chosen["selected"])
             config=dict(provider="local",name="本机 Whisper "+p["model"],model=p["model"])
             with timing.measure(update,config,jobs.status(folder)["duration"],p["parts"]) as meter:
                 result=tracks.transcribe(folder,p["language"],model,diarization=p["version"],meter=meter,
-                                         expected=signature)
+                                         expected=signature,allow_draft=True)
             with timing.stage(update,"save"):
                 chosen=app.catalog.attach(uid,result["track"])
+        if result.get("pending_parts"):
+            return partial.delivered(update,result["track"],len(result["pending_parts"]),chosen["selected"])
         suffix = ("原稿仍在使用，可从版本列表切换" if chosen["selected"]!=result["track"]
                   else "已保存文字，可沿用当前文字重新分人")
         return f"复用 {result['reused_chunks']} 段，修复 {result['repaired_chunks']} 段。{suffix}"

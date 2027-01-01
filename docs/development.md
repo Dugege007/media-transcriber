@@ -33,11 +33,13 @@ python -B -X utf8 app/studio.py --isolated batch "圆桌" --preview --speakers 4
 
 `speakers` 缺省或为空时关闭分人，`0` 为自动，`1`～`100` 为固定人数。`speakerRange` 的 `min`、`max` 为同一范围内的两个整数，不能同时指定非空 `speakers`。同步导入、批量预检、工作台及受管连接共用校验。受管连接只能查询自己提交的任务，不能读取完整诊断日志。
 
-用 `rpc recovery` 传入 `task` 预览旧任务。本机续转用 `rpc resume` 提交 `task` 和原计划的 `signature`。另开普通转写用 `rpc resumeOrdinary --confirm` 和 `ordinary.signature`。仅在没有缺失片段且仍有问题段时，用 `rpc recoveryDraft --confirm` 另存待核稿。在线恢复用返回的新票据和 `parentTask`，仍需按原有发送流程确认费用。切点和身份由本机复算。
+用 `rpc recovery` 传入 `task` 预览旧任务。本机续转用 `rpc resume` 提交 `task` 和原计划的 `signature`。已有可用文字、无缺失但仍有问题段时直接从缓存生成待核稿。保留 `rpc recoveryDraft --confirm` 供旧调用方显式另存。另开普通转写用 `rpc resumeOrdinary --confirm` 和 `ordinary.signature`。在线恢复用返回的新票据和 `parentTask`，仍需按原有发送流程确认费用。切点和身份由本机复算。
+
+本机单路整期任务启用 `allow_draft`。只有局部识别输出不合格时才可保留标记，取消、存储错误、缺片或无可用文字不算完成。多路合成和在线识别维持原有检查。`rpc detail` 的 `pendingParts` 给出行号、分段编号和时间。`rpc retryPart --confirm` 提交 `uid, tid, rev, line, model, language`，后端只取待核稿原始标记对应的时段，写入前再次核对所选版本和原文。每种本机识别策略独立缓存。
 
 任务的 `elapsed` 与 `wait` 分别表示执行秒数和排队秒数。各路 `lanes` 单独记录 `elapsed`、`verified`、`reused` 和 `calls`。`calls` 包含局部修复时实际发生的调用。旧版 `count` 只代表处理数。时间戳按 UTC 写入，间隔用单调时钟测量，异常退出不补算停机时长。
 
-`rpc tasks` 仍按执行倒序返回独立编号。工作台用 `parentTask` 关联前一次执行，`attemptKind` 为 `resume`（续转）或 `retry`（录后重试）时在原卡片展示最新进度。`ordinary`（另开普通转写）和 `draft`（另存草稿）单独展示，避免将派生成果当作原转写成功。0.7.0 的关联记录按当时的固定标题前缀区分，缺少关联编号时保留独立卡片。
+`rpc tasks` 仍按执行倒序返回独立编号。工作台用 `parentTask` 关联前一次执行，`attemptKind` 为 `resume`（续转）、`part`（单段补转）或 `retry`（录后重试）时在原卡片展示最新进度。`pendingCount` 记录本次交付时的待核数，`currentPending` 反映当前选用的关联稿件。`ordinary`（另开普通转写）和 `draft`（另存草稿）单独展示。0.7.0 的关联记录按当时的固定标题前缀区分，缺少关联编号时保留独立卡片。
 
 ## 测试与自检
 

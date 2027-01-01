@@ -166,7 +166,11 @@ handlers.listen=async(id,b)=>{
   const caption=b.innerHTML
   sample.onpause=()=>{b.innerHTML=caption}
   try{await sample.play();b.innerHTML=icon('pause',15)+' 暂停'}
-  catch{b.innerHTML=caption;throw new Error('无法读取本机音轨。请先进行一次本地处理。')}
+  catch{
+    if(!sample.isConnected||sample.dataset.clip!==id||!modal.open)return
+    b.innerHTML=caption
+    throw new Error('无法读取本机音轨。请先进行一次本地处理。')
+  }
 }
 handlers.label=sid=>{
   const d=detail,base=baseFields(),label=d.labels[sid],m=d.matches[sid]

@@ -241,14 +241,16 @@ def model_argument(model, cache, expected, *, windows):
 
 
 def transcribe(folder, language="auto", model=None, *, window=None, diarization=None, slices=None,
-               meter=None, expected=None):
+               meter=None, expected=None, allow_draft=False, strategy=""):
     """Verify before counting. A bad timestamp cannot invalidate other successful chunks."""
     require(re.fullmatch("[a-z]{2,3}|auto", language), "语言应为 zh、en 或 auto 等")
     exe = tool("whisper-cli")
     model = (Path(model) if model else tools_dir() / "ggml-small.bin").resolve()
     require(model.is_file(), "缺少本地 Whisper 模型")
     source = fragments.inputs(folder,model,exe)
-    plan = fragments.plan(folder,source,language,window=window,diarization=diarization,slices=slices)
+    plan = fragments.plan(folder,source,language,window=window,diarization=diarization,slices=slices,
+                          strategy=strategy)
+    save_partial = allow_draft and not window and not slices
     if expected:
         require(plan.preview()["signature"]==expected,"恢复计划有变化，请重新核验缓存")
     cache = plan.cache
@@ -275,8 +277,15 @@ def transcribe(folder, language="auto", model=None, *, window=None, diarization=
                 out.writeframes(wav.readframes(right-left))
             call = meter.call(index,left/rate,right/rate,attempt) if hasattr(meter,"call") else nullcontext()
             with call:
+                # Keep timestamps and the selected language. Suppress non-speech
+                # tokens and temperature escalation on the conservative pass.
+                options = ["-nf","-sns"] if attempt==3 or strategy else []
+                if strategy:
+                    # A manual single-slot retry should not replay the same beam
+                    # search that the automatic recovery already exhausted.
+                    options.extend(["-bs","1" if strategy=="conservative" else "3"])
                 run([exe, "-m", model_arg, "-f", clip.name, "-t", str(min(6, os.cpu_count() or 2)),
-                     "-l", language, "-osrt", "-of", token, "-np"], timeout=3600,
+                     "-l", language, "-osrt", "-of", token, "-np", *options], timeout=3600,
                     cwd=scratch, label=f"本地转写 {index}/{total} · {stamp(left/rate)}")
                 srt = child(scratch,token+".srt")
                 require(srt.is_file(), "转写程序没有输出字幕")
@@ -285,6 +294,7 @@ def transcribe(folder, language="auto", model=None, *, window=None, diarization=
                     plan.candidate(left,right,attempt,data)
                 try:
                     raw = data.decode("utf-8-sig")
+                    require("\0" not in raw and "\ufffd" not in raw,"字幕包含无效字符")
                     return parse(raw) if raw.strip() else []
                 except UnicodeDecodeError:
                     raise fragments.InvalidOutput("encoding",data) from None
@@ -293,7 +303,7 @@ def transcribe(folder, language="auto", model=None, *, window=None, diarization=
 
         model_arg = None
         if hasattr(meter,"begin"):
-            meter.begin(total,endpoints[1]/rate)
+            meter.begin(total,(endpoints[1]-endpoints[0])/rate)
         if not slices and not window and hasattr(meter,"bind"):
             meter.bind(plan.key,language,diarization)
         for index,(start,stop) in plan.pieces():
@@ -310,10 +320,17 @@ def transcribe(folder, language="auto", model=None, *, window=None, diarization=
             if issue is not None:
                 if hasattr(meter,"issue"):
                     meter.issue(index,offset,issue)
-                adjacent = plan.neighbor(stop)
                 reason = "文字超出语音范围或时间无效" if segment else "字幕格式或内容无效"
-                segment = fragments.repair(wav,plan,start,stop,segment,repair_key,infer,
-                                            rows if not slices else [],adjacent)
+                if window:
+                    # A requested interval must never infer outside its boundaries.
+                    raise fragments.Unresolved(f"{stamp(offset)} 单段转写{reason}")
+                adjacent = plan.neighbor(stop)
+                if save_partial:
+                    segment = fragments.adaptive_repair(wav,plan,start,stop,segment,repair_key,
+                                                        infer,rows,adjacent,cached)
+                else:
+                    segment = fragments.repair(wav,plan,start,stop,segment,repair_key,infer,
+                                               rows if not slices else [],adjacent)
                 if segment is None:
                     failed.append((index,offset,reason))
                     continue
@@ -321,6 +338,9 @@ def transcribe(folder, language="auto", model=None, *, window=None, diarization=
                 cached = False
                 if hasattr(meter,"issue"):
                     meter.issue(index,offset,issue,True)
+            elif window and segment and index in getattr(meter,"unresolved",{}):
+                # Both window strategies share one timing record.
+                meter.issue(index,offset,0.,True)
             if repair_key and index<total and plan.neighbor(stop) is None:
                 deferred.append((index,start,stop,cached))
             if slices:
@@ -342,15 +362,24 @@ def transcribe(folder, language="auto", model=None, *, window=None, diarization=
             failed.append((i,start/rate,"修复结果与后一段接缝重复"))
             verified -= 1
             covered -= stop-start
+            reused -= int(cached)
+            repaired -= int(not cached)
             if hasattr(meter,"invalidate"):
                 meter.invalidate(i,start/rate,verified,covered/rate,cached)
+    if failed and save_partial and verified and rows:
+        checkpoint("正在保存已通过的文字并标记待核段")
+        draft,_ = plan.draft()
+        return {**draft,"reused_chunks":reused,"repaired_chunks":repaired,"chunks":total,
+                "windowing":plan.method,"clipped_ends":clipped}
     if failed:
         i,at,reason = min(failed)
-        raise Problem(f"{stamp(at)} 第 {i} 段的{reason}，"
-                      f"共 {len(failed)} 段待核，已保留其余 {verified} 段。请回听或查看恢复计划")
+        raise fragments.Unresolved(f"{stamp(at)} 第 {i} 段的{reason}，"
+                                   f"共 {len(failed)} 段待核，已保留其余 {verified} 段。请回听或查看恢复计划")
     if slices:
         return rows
     if window:
+        if not rows:
+            raise fragments.Unresolved("单段转写没有有效文字")
         return {"window":window, "partial":True, "rows":rows, "reused_chunks":reused}
     return {**register(folder,rows,"whisper-"+language+"-"+plan.key[:10]), "reused_chunks":reused,
             "repaired_chunks":repaired,"chunks":total,"windowing":plan.method,"clipped_ends":clipped}

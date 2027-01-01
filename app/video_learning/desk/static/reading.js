@@ -93,6 +93,7 @@ handlers.export=()=>{
   const {id:uid,track:tid,title}=detail
   popup('导出本期',
     field('文件格式',`<select id="format">${option('md','Markdown · 逐字稿与笔记') }${tid?option('srt','SRT · 带时间和发言人的字幕'):''}</select>`)+
+    (detail.pendingParts?.length?info(`还有 ${detail.pendingParts.length} 段文字待核，导出时会保留待核标记。`):'')+
     info(detail.audit&&!detail.audit.complete?'当前仍是待审稿。请先完成全文审校，或按草稿导出。':'只导出当前一份文字，不含各路候选和审校记录。',true),
     '下载文件',async()=>{
       const fmt=$('#format').value
@@ -141,8 +142,8 @@ function readingControls(){
   }
   const current=d.versions.find(x=>x.track===d.track)
   const online=current?.source||current?.engine.startsWith('openai')
-  const gaps=d.rows.filter(r=>/^【第 \d+ 段待核，请回听原音】$/.test(r.text))
-  return `${gaps.length?info('草稿有 '+gaps.length+' 段未能识别。搜索“段待核”可定位原音并校订。'):''}
+  const gaps=d.pendingParts||[]
+  return `${gaps.length?`<div class="notice between"><b>${gaps.length} 段文字待核</b>${linkBtn('pendingParts','查看待核段')}</div>`:''}
     ${d.audit?auditBanner():online?info('转写时间为音频片段范围，请回听核实。'):''}
     <div class="readerbar">
       <label class="search grow">${icon('search',15)}<input id="find" type="search" aria-label="搜索逐字稿" placeholder="搜索原话" value="${esc(ui.find)}"></label>
@@ -228,19 +229,64 @@ handlers.follow=()=>{
   lastLine=-1
   followLine($('#player').currentTime)
 }
+function partRange(row){
+  const stamp=ms=>time(ms/1000)+'.'+String(ms%1000).padStart(3,'0')
+  return stamp(Math.round(row.start*1000))+' – '+stamp(Math.round(row.end*1000))
+}
+handlers.pendingParts=()=>{
+  const gaps=detail.pendingParts||[]
+  if(!gaps.length)return say('当前版本没有待核片段。')
+  $('#player').pause()
+  popup('待核片段 · '+gaps.length+' 段',`<audio id="sample" controls hidden></audio>
+    ${gaps.map(row=>`<div class="paper stack tight">
+      <div class="between"><b>第 ${esc(row.part)} 段</b>${linkBtn('locatePart','定位原文',row.line)}</div>
+      <small>${partRange(row)}</small>
+      <div class="actions">
+        ${btn('listen','回听','play','tiny',[detail.id,row.start,row.end].join(','))}
+        ${btn('correct','手动校对','','tiny',row.line)}
+        ${btn('retryPart','单段重试','','tiny pale',row.line)}
+      </div></div>`).join('')}`)
+}
+handlers.locatePart=id=>{
+  const row=detail.pendingParts.find(r=>r.line===+id)
+  shutdownModal()
+  Object.assign(ui,{pane:'text',find:'',speaker:'',follow:true,at:row.start})
+  reader()
+  seek(row.start,false)
+  followLine(row.start)
+  $('#line'+row.line+' .word')?.focus()
+}
+handlers.retryPart=id=>{
+  const row=detail.pendingParts.find(r=>r.line===+id)
+  const base=baseFields(),models=Object.keys(cfg.models)
+  $('#sample')?.pause()
+  if(!models.length||!cfg.local)return popup('本机转写尚未就绪',
+    info('请先安装本机转写组件和模型。也可以返回待核片段，回听后手动校对。')+linkBtn('settings','检查本机组件','local'))
+  const languages={auto:'自动检测',zh:'中文',en:'英语',ja:'日语',ko:'韩语',fr:'法语',de:'德语',es:'西班牙语'}
+  popup('单段重试 · 第 '+row.part+' 段',`<b>${partRange(row)}</b>
+    ${field('本机模型',`<select id="partModel">${models.map(m=>option(m,'Whisper '+m,cfg.model)).join('')}</select>`)}
+    ${field('音频语言',`<select id="partLanguage">${choices(languages,'auto')}</select>`,'短片段可能误判语言。如果听到的是中文，建议直接选「中文」。')}
+    ${info('只在本机识别这一段。首次识别不可靠时会自动换一种方式重试。成功后另存新版，保留原稿和其他段落。',true)}`,
+    '只重试此段',async()=>{
+      await api('retryPart',{...base,line:row.line,model:$('#partModel').value,language:$('#partLanguage').value})
+      await queued()
+    })
+}
 handlers.correct=id=>{
   const row=detail.rows.find(r=>r.line===+id)
+  const gap=detail.pendingParts?.find(r=>r.line===row.line)
   const inUse=new Set([...detail.people,...Object.keys(selectedGroups()?.seconds||{})])
   let number=1
   while(inUse.has('S'+number))number++
   const extra='S'+number
   const base=baseFields()
   $('#player').pause()
+  $('#sample')?.pause()
   const audit=detail.audit, needsCheck=audit&&!audit.reviewed.includes(+id)
-  popup('校对第 '+id+' 行',`<div class="actions">${btn('listen',time(row.start)+' – '+time(row.end),'play','tiny',detail.id+','+row.start+','+row.end)}
+  popup(gap?'手动校对 · 第 '+gap.part+' 段':'校对第 '+id+' 行',`<div class="actions">${btn('listen',gap?partRange(row):time(row.start)+' – '+time(row.end),'play','tiny',detail.id+','+row.start+','+row.end)}
     <small>${esc(row.speaker_label)}</small></div><audio id="sample" controls hidden></audio>
     ${audit?candidateView(row):''}
-    ${field('原话',`<textarea id="after" rows="4" required maxlength="6000">${esc(row.text)}</textarea>`)}
+    ${field('原话',`<textarea id="after" rows="4" required maxlength="6000">${gap?'':esc(row.text)}</textarea>`)}
     ${detail.people.length?field('发言人',`<select id="correctSpeaker">${row.speaker_id?'':option('','保留待核状态')}${detail.people.map(s=>option(s,who(s),row.speaker_id)).join('')}${option(extra,'另用新编号 '+extra+'（仅本行）')}</select>`,'发言人校订仅影响本行，原音轨分组和声音档案保持不变。'):''}
     ${field('校对依据','<input id="basis" required maxlength="320" placeholder="例如，回听后确认是第二位主持人">')}`,needsCheck?'确认本段':'另存校对版',async()=>{
       await api('correct',{...base,line:+id,confirm:!!needsCheck,before:row.text,after:$('#after').value,

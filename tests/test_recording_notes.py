@@ -27,6 +27,24 @@ class RecordingNotes(DeskFixture):
         self.assertEqual(tracks.load(self.dir, tid)[1]["rows"], rows)
         self.assertEqual(len(tracks.versions(self.dir)), 1)
 
+    def test_unrecognized_parts_are_not_excerpts_or_proofreading_input(self):
+        lines = ["本周核对预算", None, "本周核对预算", None, None, None,
+                 "增加夜场。。", "周末开放", "下周复盘"]
+        rows = [dict(start=i*4, end=i*4+4, text=line or f"【第 {i+1} 段待核，请回听原音】")
+                for i, line in enumerate(lines)]
+        tid = tracks.register(self.dir, rows, "本机待核草稿")["track"]
+        self.app.catalog.attach(self.uid, tid)
+        recording_notes.generate(self.app, self.uid, tid, str)
+        note, = self.app.catalog.detail(self.uid)["notes"]
+        body = note["body"]
+        self.assertIn("4 段未识别", body)
+        self.assertIn("已检查 5 行，共 1 行待核", body)
+        self.assertIn("[00:24.000] 第 7 行", body)
+        self.assertIn("本周核对预算", body)
+        self.assertNotIn("上一行相同", body)
+        self.assertNotIn("请回听原音", body)
+        self.assertEqual(tracks.load(self.dir, tid)[1]["rows"], rows)
+
     def test_retry_preserves_manual_edit_and_different_tracks(self):
         tid = self.track()
         catalog = self.app.catalog

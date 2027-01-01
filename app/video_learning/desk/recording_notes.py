@@ -5,6 +5,7 @@ import re
 
 from .. import jobs, tracks
 from ..core import digest, encoded, require, stamp
+from . import partial
 from .catalog import now, text
 
 
@@ -57,20 +58,20 @@ def _representative(rows, seen):
     return best
 
 
-def _body(rows, tid):
+def _body(rows, tid, missing=()):
     excerpts, advice, seen = [], [], set()
     flagged = 0
     previous = None
     size = ceil(len(rows) / min(6, ceil(sqrt(len(rows)))))
     for start in range(0, len(rows), size):
         block = rows[start:start+size]
-        chosen = _representative(block, seen)
-        if chosen:
-            at, excerpt = chosen
-            seen.add(excerpt)
-            excerpts.append(f"[{stamp(at)}] {excerpt}")
+        spoken = []
         examples = 0
         for number, row in enumerate(block, start+1):
+            if number in missing:
+                previous = None
+                continue
+            spoken.append(row)
             suggestion = _suggest(row["text"], previous)
             previous = row["text"]
             if suggestion:
@@ -78,10 +79,18 @@ def _body(rows, tid):
                 if examples < 2:
                     advice.append(f"[{stamp(row['start'])}] 第 {number} 行　{suggestion}")
                     examples += 1
+        chosen = _representative(spoken, seen) if spoken else None
+        if chosen:
+            at, excerpt = chosen
+            seen.add(excerpt)
+            excerpts.append(f"[{stamp(at)}] {excerpt}")
     count = f"共 {flagged} 行待核" + (f"，列出其中 {len(advice)} 行" if flagged > len(advice) else "")
-    body = [f"内录摘要 · 从逐字稿 {tid} 分段摘录", *excerpts, "",
-            f"本地规则校对 · 已检查 {len(rows)} 行，{count}。", *advice,
-            "仅检查标点、断句、重复及异常字符。未核听原音，未改动逐字稿。"]
+    body = [f"内录摘要 · 从逐字稿 {tid} 分段摘录"]
+    if missing:
+        body.append(f"有 {len(missing)} 段未识别，摘要和校对已跳过这些段落，请回听后补齐文字。")
+    body += [*excerpts, "",
+             f"本地规则校对 · 已检查 {len(rows) - len(missing)} 行，{count}。", *advice,
+             "仅检查标点、断句、重复及异常字符。未核听原音，未改动逐字稿。"]
     return text(re.sub(r"[\x00-\x09\x0b-\x1f]", "\ufffd", "\n".join(body)), 20000)
 
 
@@ -89,7 +98,8 @@ def generate(app, uid, tid, progress):
     """Create one editable note per recording and track, including on retries."""
     require(tid, "尚无逐字稿，无法生成内录笔记")
     progress("正在本地校对和提取摘要")
-    _, track = tracks.load(jobs.directory(app.home, uid), tid)
+    folder = jobs.directory(app.home, uid)
+    _, track = tracks.load(folder, tid)
     nid = digest(encoded(["recording-notes", uid, tid]))[:18]
     saved = "已保留此版本的内录笔记"
     snapshot = app.catalog.load()
@@ -98,7 +108,8 @@ def generate(app, uid, tid, progress):
             and snapshot["episodes"].get(uid, {}).get("track") == tid):
         return saved
     rows = track["rows"]
-    body = _body(rows, tid)
+    missing = {part["line"] for part in partial.pending(folder, tid, track)}
+    body = _body(rows, tid, missing)
     progress("正在保存内录笔记")
     # Recheck the active track and preserve manual edits under the catalog lock.
     with app.catalog.current(uid, tid, None) as (_, db, _, _):

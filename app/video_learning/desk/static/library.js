@@ -251,8 +251,8 @@ handlers.note=id=>{
 }
 const jobStates={queued:'排队',running:'处理中',done:'完成',stopping:'停止中',cancelled:'已停止',failed:'需处理'}
 function attemptKind(t){
-  if(!t.parentTask)return ''
   if(t.attemptKind)return t.attemptKind
+  if(!t.parentTask)return ''
   // 0.7.0 recorded the parent for all three recovery dialog actions.
   if(t.title?.startsWith('另存待核草稿 · '))return 'draft'
   if(t.title?.startsWith('普通转写 · '))return 'ordinary'
@@ -266,7 +266,7 @@ function queueGroups(){
     const kind=attemptKind(t)
     const key=['draft','ordinary'].includes(kind)&&t.request&&[kind,t.parentTask,t.request].join('/')
     let group=key?derived.get(key):null
-    if(kind==='resume'||kind==='retry')group=byId.get(t.parentTask)
+    if(['resume','retry','part'].includes(kind))group=byId.get(t.parentTask)
     // Never hide an active job's stop button or join unrelated episodes.
     if(!group || active(group[0]) || (t.episode && group[0].episode && t.episode!==group[0].episode))group=[]
     group.unshift(t)
@@ -276,7 +276,7 @@ function queueGroups(){
   return [...new Set(tasks.map(t=>byId.get(t.id)))]
 }
 function recoverySource(group){
-  if(!['failed','cancelled'].includes(group[0].state))return null
+  if(attemptKind(group[0])==='part'||!['failed','cancelled'].includes(group[0].state))return null
   // A stop while queued or a failure during validation has no plan of its own.
   return group.find(canRecover)||null
 }
@@ -285,24 +285,32 @@ function taskCard(group){
   const episode=t.episode||original.episode
   const history=group.length>1?linkBtn('taskAttempts',`执行记录（${group.length}）`,t.id):''
   const kind=attemptKind(t)
-  const resumed=kind==='resume'&&t.state==='done'
-  const action=t.state==='running'&&({resume:'续转中',retry:'重试中'})[kind]
-  const status=resumed?'转写完成':action||jobStates[t.state]||t.state
-  const followUp=resumed&&group.some(row=>row.recording)
+  const draft=group.find(row=>row.currentPending!=null)||group.find(row=>row.draftTrack)
+  const pending=draft?.currentPending??draft?.pendingCount
+  const action=t.state==='running'&&({resume:'续转中',retry:'重试中',part:'单段补转中'})[kind]
+  const complete=t.state==='done'&&draft
+  const textOnly=['resume','part'].includes(kind)&&t.state==='done'
+  const followUp=textOnly&&group.some(row=>row.recording)
     ?'本次只恢复了转写。请在「录音历史与补录」核对录后处理回执。'
-    :resumed&&group.some(row=>row.stages?.some(s=>s.name==='notes'))?'本次只恢复了转写，请另行核对录后笔记。':''
+    :textOnly&&group.some(row=>row.stages?.some(s=>s.name==='notes'))?'本次只恢复了转写，请另行核对录后笔记。':''
+  const status=complete?(followUp?'转写完成':'已完成')+(pending?'，'+pending+' 段待核':''):
+    textOnly?'转写完成':action||jobStates[t.state]||t.state
+  const message=complete&&pending!==t.pendingCount
+    ?(pending?'当前稿还有 '+pending+' 段待核，可回听、补转或手动校对。':'当前稿的待核段已全部处理。')
+    :t.message
   return `<article class="sheet">
       <div class="between taskHead"><div class="row grow">${ill(t.state==='done'?'check':active(t)?'clock':'queue')}
       <div class="name"><h3>${esc(original.title)}</h3><small>${date(t.created)}</small> ${history}</div></div>
       <div class="actions">${linkBtn('taskInfo',taskTiming(t),t.id)}
-      ${pill(t.interrupted?'已中断':status,t.state==='failed'?'fail':active(t)?'wait':t.state==='done'?'':'neutral')}</div></div>
+      ${pill(t.interrupted?'已中断':status,t.state==='failed'?'fail':active(t)||complete&&pending?'wait':t.state==='done'?'':'neutral')}</div></div>
       ${followUp?info(followUp):''}
       ${group.some(row=>row.logIssue)?`<div class="alert">日志未完整保存，请检查磁盘与权限。${linkBtn('retryLogs','重试补记')}</div>`:''}
       ${t.archiveDue&&t===tasks[0]?info('诊断日志已达到 5 卷，请按需归档。',true):''}
       ${t.lanes?.length?progressLanes(t):t.state==='running'?'<div class="bars"></div>':''}
-      <div class="between"><p class="muted wrap">${esc((t.message||'').replace(/分出 (\d+) 人/g,'得到 $1 个声音分组，人数待核'))}</p>
+      <div class="between"><p class="muted wrap">${esc((message||'').replace(/分出 (\d+) 人/g,'得到 $1 个声音分组，人数待核'))}</p>
       <div class="actions">${['queued','running'].includes(t.state)?btn('cancel','停止','stop','tiny',t.id):''}
       ${source?btn('recovery','查看恢复计划','queue','tiny',source.id):''}
+      ${pending&&!active(t)?btn('pendingTask','查看待核段','queue','tiny',draft.id):''}
       ${episode?btn('open','打开资料','right','tiny pale',episode):!active(t)?btn('settings','查看配置','settings','tiny','local'):''}</div></div>
     </article>`
 }
@@ -312,3 +320,18 @@ renderers.queue=()=>{
     (tasks.length?`<div class="stack">${queueGroups().map(taskCard).join('')}</div>`:empty('queue','暂无处理任务','导入的内容和安装进度会显示在这里。',btn('import','导入','plus','primary')))
 }
 handlers.cancel=async task=>{await api('cancel',{task});await poll()}
+handlers.pendingTask=async id=>{
+  const t=tasks.find(row=>row.id===id)
+  if(!t)return say('任务记录已变化，请刷新。')
+  await openView('detail',{uid:t.episode})
+  if(ui.view!=='detail'||detail.id!==t.episode)return
+  if(detail.track===t.pendingTrack||detail.track===t.draftTrack)return handlers.pendingParts()
+  if(t.pendingTrack)return say('当前稿件已切换，请核对所选版本。')
+  const {id:uid,rev}=detail
+  popup('切换到待核稿',info('这次转写另存了一份待核稿。切换后可处理该稿的待核段，当前稿仍保留在版本列表中。'),
+    '切换并查看',async()=>{
+      await api('switch',{uid,tid:t.draftTrack,rev})
+      await updated()
+      handlers.pendingParts()
+    })
+}

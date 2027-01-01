@@ -258,7 +258,8 @@ class Online:
                         if lane["provider"] == "local":
                             model = Path(self.components.models()[lane["model"]])
                             if len(lanes) == 1:
-                                return tracks.transcribe(folder, language, model, diarization=version, meter=advance)
+                                return tracks.transcribe(folder, language, model, diarization=version,
+                                                         meter=advance, allow_draft=True)
                             return tracks.transcribe(folder, language, model, slices=cuts, meter=advance)
                         return self._remote(folder, wav, cuts, lane, progress, advance)
                 finally:
@@ -285,7 +286,10 @@ class Online:
             if len(lanes) == 1 and lanes[0]["provider"] == "local":
                 if version:
                     with timing.stage(progress,"align"):
-                        return speakers.annotate(folder, results[0]["track"], version)
+                        aligned = speakers.annotate(folder, results[0]["track"], version)
+                        if results[0].get("pending_parts"):
+                            aligned["pending_parts"] = results[0]["pending_parts"]
+                        return aligned
                 return results[0]
             with timing.stage(progress,"combine"):
                 return reconcile.draft(folder, cuts, lanes, results, version)

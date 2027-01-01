@@ -136,6 +136,7 @@ class Tasks:
             if parent:
                 require(re.fullmatch("[a-f0-9]{18}",parent), "原任务编号无效")
                 task["parentTask"] = parent
+            if parent or attempt_kind=="part":
                 # A derived draft or a new segmentation is not a successful retry.
                 task["attemptKind"] = attempt_kind
             if plan:

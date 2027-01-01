@@ -219,7 +219,7 @@ function attemptDetail(t,source=canRecover(t)?t:null){
     ${t.logIssue?info('日志未完整保存，请检查资料库空间。'):''}</div>`
 }
 function canRecover(t){
-  return t.event!=='task_end'&&t.episode&&['failed','cancelled'].includes(t.state)&&
+  return attemptKind(t)!=='part'&&t.event!=='task_end'&&t.episode&&['failed','cancelled'].includes(t.state)&&
     (t.plan?.kind==='online'||(t.lanes?.length===1&&t.lanes[0].provider==='local'))
 }
 function confirmServiceRecovery(plan,task){
@@ -252,6 +252,7 @@ handlers.recovery=async task=>{
   }
   if(p.kind==='online')return confirmServiceRecovery(p,task)
   const issues=p.problems||[]
+  const ready=issues.length&&p.reusable&&!p.missing
   popup('恢复计划',`<h3 class="wrap">${esc(t.title)}</h3>
     <small>本机 Whisper ${esc(p.model)} · ${p.language==='auto'?'自动检测语言':esc(p.language)} · 共 ${p.parts} 段</small>
     <div class="paper stack tight"><div class="between">可复用 <b>${p.reusable} 段</b></div>
@@ -261,12 +262,12 @@ handlers.recovery=async task=>{
       <div>${linkBtn('listenJoin','回听本段',[p.uid,x.begin,x.end].join(','))}
       ${linkBtn('listenJoin','回听接缝',[p.uid,Math.max(0,x.end-6),x.end+5].join(','))}</div></div>`).join('')}
     ${issues.length?'<audio controls id="joinAudio" hidden></audio>':''}
-    ${info('沿用原切点，仅处理未通过的部分。只在本机运行，不发送音频。文字会另存，之后可重新分人。',true)}
-    ${issues.length&&p.reusable&&!p.missing?linkBtn('recoveryDraft','另存带待核标记的草稿',[task,p.signature,issues.length].join(',')):''}
+    ${info(ready?'已处理全部片段，直接用缓存生成待核稿。不会重复识别，可随后单独补转或校对待核段。':
+      '沿用原切点，仅处理未通过的部分。只在本机运行，不发送音频。文字会另存，之后可重新分人。',true)}
     ${p.ordinary?linkBtn('resumeOrdinary','另开普通转写，查看重算范围',
         [task,p.ordinary.signature,p.ordinary.parts,p.ordinary.reusable].join(',')):
         p.ordinaryError?info(p.ordinaryError):linkBtn('ordinary','打开本机处理，另选转写方式',p.uid)}`,
-    p.reusable===p.parts?'用现有结果生成稿件':'继续未完成部分',async()=>{
+    ready?'生成待核稿':p.reusable===p.parts?'用现有结果生成稿件':'继续未完成部分',async()=>{
       await api('resume',{task,signature:p.signature})
       await queued()
     })
@@ -279,14 +280,6 @@ handlers.resumeOrdinary=value=>{
     ${info('保持原本机模型与语言，改按每 10 分钟切分。原停顿分片仍保留，不能直接用于新切点。稿件另存。')}`,
     '按新切点处理',async()=>{
       await api('resumeOrdinary',{task,signature})
-      await queued()
-    })
-}
-handlers.recoveryDraft=value=>{
-  const [task,signature,n]=value.split(',')
-  popup('另存待核草稿',info('共 '+Number(n)+' 段无法可靠识别。草稿会在相应时间留下待核标记，保留原任务和已选稿件。本次不调用识别模型。'),
-    '保存草稿',async()=>{
-      await api('recoveryDraft',{task,signature})
       await queued()
     })
 }

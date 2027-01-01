@@ -8,7 +8,7 @@ from ..core import Problem, child, digest, encoded, fingerprint, immutable, lock
 from .catalog import Catalog, series_of
 from .components import Components
 from .online import Online
-from . import assessment, grouping, reconcile, resume, review, timing, updates
+from . import assessment, grouping, partial, reconcile, resume, review, timing, updates
 from .tasks import Tasks
 
 
@@ -169,7 +169,7 @@ class Workspace:
                     model = choose_model(self.components, model_name)
                     self.components.ensure("whisper",model_name)
                     transcript = tracks.transcribe(folder,options.get("lang","auto"),model,
-                                                   diarization=plan, meter=advance)
+                                                   diarization=plan, meter=advance, allow_draft=True)
                 source_tid = transcript["track"]
             pending = 0
             if seg:
@@ -179,6 +179,8 @@ class Workspace:
         # On retranscription protect the selected version. Only explicit alignment advances it.
         with timing.stage(progress,"save"):
             selected = self.catalog.attach(uid,source_tid,replace=tid if mode == "align" else None)
+        if mode == "local" and transcript.get("pending_parts"):
+            return partial.delivered(progress,source_tid,len(transcript["pending_parts"]),selected["selected"])
         if selected["selected"] != source_tid:
             return "新稿已另存。原版仍在使用，可从版本列表切换"+(" · "+notice if notice else "")
         if seg:
@@ -266,6 +268,8 @@ class Workspace:
             tid = result["track"]
             with timing.stage(update,"save"):
                 selected = self.catalog.attach(uid,tid)
+            if result.get("pending_parts"):
+                return partial.delivered(update,tid,len(result["pending_parts"]),selected["selected"])
             if version and selected["selected"] == tid:
                 current = self.catalog.detail(uid)
                 if current["series"] and not current["labels"]:
@@ -321,8 +325,10 @@ class Workspace:
         folder = jobs.directory(self.home, uid)
         result["preview"] = child(folder,"preview.json").exists()
         result["audit"] = None
+        result["pendingParts"] = []
         if result["track"]:
             _, base = tracks.load(folder, result["track"])
+            result["pendingParts"] = partial.pending(folder,result["track"],base)
             audit = reconcile.inspect(folder, base)
             if audit:
                 result["audit"] = dict(audit, proposal=review.proposal(folder, result["track"]))
@@ -383,7 +389,8 @@ class Workspace:
                    "selectModel": self.components.set_model,
                    "links": self.links, "link": lambda url,options:self.submit_source(url,options),
                    "export": lambda uid,tid,fmt:{"content":export(self.home,uid,tid,fmt)},
-                   "tasks": self.tasks.list, "cancel": self.tasks.cancel,
+                   "tasks": lambda:partial.task_list(self), "cancel": self.tasks.cancel,
+                   "retryPart":lambda **args:partial.retry(self,**args),
                    "attempts": self.tasks.attempts, "retryLogs": self.tasks.retry_logs,
                    "diagnosis": self.tasks.diagnosis, "recovery":self.recovery,
                    "resume":lambda task,signature:resume.start(self,task,signature),

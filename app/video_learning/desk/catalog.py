@@ -64,9 +64,12 @@ class Catalog:
         self.mutex = threading.RLock()
 
     def load(self):
-        if not self.file.exists():
-            return {"format": 1, "rev": 0, "people": {}, "series": {}, "episodes": {}, "notes": {}}
-        data = read(self.file)
+        # Windows can deny a simultaneous open while position() replaces the index.
+        # Queue polls and version changes share this catalog with the player.
+        with self.mutex:
+            if not self.file.exists():
+                return {"format": 1, "rev": 0, "people": {}, "series": {}, "episodes": {}, "notes": {}}
+            data = read(self.file)
         require(data.get("format") == 1, "资料索引版本不同，请检查工作台版本")
         return data
 

@@ -15,6 +15,10 @@ REPAIR = "resegment-v1"
 INVALID = "转写分片校验未通过，已保留原始文件"
 
 
+class Unresolved(Problem):
+    """An inference returned unusable text. Cancellation and I/O errors propagate separately."""
+
+
 @dataclass(frozen=True)
 class Plan:
     folder: Path
@@ -159,7 +163,8 @@ class Plan:
             else:
                 rows.extend(dict(start=r["start"]+a,end=min(b,r["end"]+a),text=r["text"]) for r in part)
         require(pending and len(rows)>len(pending),"没有可另存的待核草稿")
-        return tracks.register(self.folder,rows,"本机待核草稿"),len(pending)
+        result = tracks.register(self.folder,rows,"本机待核草稿")
+        return dict(result,pending_parts=pending),len(pending)
 
 
 def inputs(folder, model, exe):
@@ -168,10 +173,11 @@ def inputs(folder, model, exe):
         return (audio["sha256"],fingerprint(model),fingerprint(Path(exe)),wav.getnframes(),wav.getframerate())
 
 
-def plan(folder, source, language, *, diarization=None, slices=None, window=None, offsets=None):
+def plan(folder, source, language, *, diarization=None, slices=None, window=None, offsets=None, strategy=""):
     """Keep v0.6.2's cache key exactly, including sample boundaries."""
     audio,model,exe,frames,rate = source
     identity = [audio,model,exe,language,CHUNK]
+    require(strategy=="" or (window and strategy in ("conservative","beam")),"请选择有效的单段转写策略")
     left,right = 0,frames
     method = "fixed"
     if slices:
@@ -188,6 +194,8 @@ def plan(folder, source, language, *, diarization=None, slices=None, window=None
     elif window:
         require(0 <= window[0] < window[1] <= frames/rate + .5,"转写窗口超出音轨")
         identity.append(window)
+        if strategy:
+            identity.append(strategy+"-v1")
         left,right = round(window[0]*rate),min(round(window[1]*rate),frames)
     if method!="fixed":
         identity.append(dict(method=method+"-v1",offsets=offsets))
@@ -260,6 +268,34 @@ class InvalidOutput(Exception):
         self.reason = reason
         self.data = data
         super().__init__(reason)
+
+
+def adaptive_repair(wav, plan, start, stop, raw, key, infer, previous, following, cached):
+    """Never retry an exhausted automatic repair with identical inputs."""
+    # A failure marker lives outside both the original and repaired text caches.
+    # The repair key binds the audio, model, CLI, language, cuts and failed result.
+    exhausted = digest(encoded(["exhausted-v1",key]))
+    marker = plan.path(start,exhausted)
+    proof = dict(key=exhausted,start=start,stop=stop)
+    if marker.exists():
+        require(read(marker)==proof,INVALID)
+        return None
+    # Older versions already attempted the same cuts on unparseable subtitles.
+    # Reopening them must not repeat several expensive calls on identical audio.
+    if raw or not cached:
+        repaired = repair(wav,plan,start,stop,raw,key,infer,previous,following)
+        if repaired is not None:
+            return repaired
+    try:
+        alternative = infer(start,stop,3)
+    except InvalidOutput:
+        alternative = []
+    if (_covers(alternative,raw,(stop-start)/plan.rate) and
+            not _same_edge(previous,alternative) and not _same_edge(alternative,following or [])):
+        plan.store(start,alternative,key,method="conservative-v1",stop=stop)
+        return alternative
+    immutable(marker,proof)
+    return None
 
 
 def repair(wav, plan, start, stop, raw, key, infer, previous, following=None):

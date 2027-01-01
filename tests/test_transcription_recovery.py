@@ -113,6 +113,101 @@ class LateOverrun(Sandbox):
             self.assertEqual(len(self.inferences),9)
         self.assertEqual(self.bad.read_bytes(),old)
 
+    def test_automatic_draft_marks_only_failed_text_and_stops_repeating_exhausted_calls(self):
+        original = self.bad.read_bytes()
+        self.inferences,self.reject=[],True
+        with patch.object(tracks,"run",side_effect=self.fake) as cli:
+            result=self.transcribe(allow_draft=True)
+        self.assertEqual(result["pending_parts"],[118])
+        self.assertEqual((result["chunks"],result["reused_chunks"]),(122,117))
+        self.assertEqual(sum("-nf" in call.args[0] for call in cli.call_args_list),1)
+        data=tracks.load(self.folder,result["track"])[1]
+        self.assertEqual(data["engine"],"本机待核草稿")
+        self.assertEqual(data["rows"][117],dict(start=4639.188,end=4683.502,
+                                               text="【第 118 段待核，请回听原音】"))
+        self.assertEqual(len(data["rows"]),122)
+        with patch.object(tracks,"run",side_effect=AssertionError("exhausted")):
+            again=self.transcribe(allow_draft=True)
+            self.assertEqual(again["track"],result["track"])
+            self.assertEqual(again["reused_chunks"],121)
+            self.assertEqual(self.bad.read_bytes(),original)
+            core.save(self.bad,dict(core.read(self.bad),hash="bad"))
+            with self.assertRaisesRegex(core.Problem,"校验未通过"):
+                self.transcribe(allow_draft=True)
+
+    def test_unreadable_legacy_output_switches_decoder_without_repeating_bad_splits(self):
+        plan=self.plan()
+        start=self.offsets[118]
+        plan.keep_invalid(start,fragments.InvalidOutput("encoding",b"SRT\xfc"))
+        raw=plan.path(start,plan.broken_key(start)).read_bytes()
+        self.inferences,self.reject=[],False
+        with patch.object(tracks,"run",side_effect=self.fake) as cli:
+            result=self.transcribe(allow_draft=True)
+        # Two split calls for 118, a conservative call for 119 and 120–122.
+        self.assertEqual(cli.call_count,6)
+        self.assertIn("-nf",cli.call_args_list[2].args[0])
+        self.assertIn("-sns",cli.call_args_list[2].args[0])
+        self.assertFalse(result.get("pending_parts"))
+        self.assertEqual(result["repaired_chunks"],2)
+        self.assertEqual(plan.path(start,plan.broken_key(start)).read_bytes(),raw)
+
+    def test_cached_bad_encoding_remains_explicit_if_conservative_output_is_not_usable(self):
+        self.inferences,self.reject=[],False
+        plan=self.plan()
+        plan.keep_invalid(self.offsets[119],fragments.InvalidOutput("encoding",b"\xfc"))
+        stamp=core.stamp((self.offsets[120]-self.offsets[119])/self.rate)
+        def decode(cmd,*,cwd,**kwargs):
+            if "-nf" in cmd:
+                core.save(cwd/(cmd[cmd.index("-of")+1]+".srt"),
+                          f"1\n00:00.000 --> {stamp}\n\ufffd\n".encode())
+            else:
+                self.fake(cmd,cwd=cwd,**kwargs)
+        with patch.object(tracks,"run",side_effect=decode):
+            result=self.transcribe(allow_draft=True)
+        self.assertEqual(result["pending_parts"],[120])
+        self.assertEqual(plan.preview()["reusable"],121)
+        with patch.object(tracks,"run",side_effect=AssertionError("already exhausted")):
+            self.assertEqual(self.transcribe(allow_draft=True)["track"],result["track"])
+
+    def test_window_uses_only_requested_interval_and_isolates_decoder_cache(self):
+        self.inferences,self.reject=[],True
+        def part(strategy):
+            return tracks.transcribe(self.folder,"auto",self.model,window=(10,20),strategy=strategy)
+        with patch.object(tracks,"run",side_effect=self.fake) as cli:
+            for _ in range(2):
+                with self.assertRaises(fragments.Unresolved):
+                    part("")
+            self.reject=False
+            result=part("conservative")
+            self.assertEqual((result["rows"][0]["start"],result["rows"][0]["end"]),(10,20))
+            self.assertEqual(part("conservative")["reused_chunks"],1)
+            self.assertEqual(self.inferences,[10,10])
+            self.assertNotIn("-nf",cli.call_args_list[0].args[0])
+            self.assertIn("-nf",cli.call_args_list[1].args[0])
+            self.assertIn("-bs",cli.call_args_list[1].args[0])
+            with self.assertRaises(core.Problem):
+                part("unknown")
+        self.assertFalse((self.folder/"tracks").exists())
+
+    def test_draft_requires_verified_text_and_never_converts_system_failures_to_success(self):
+        with patch.object(tracks,"run",side_effect=OSError("disk")):
+            with self.assertRaises(OSError):
+                self.transcribe(allow_draft=True)
+        with patch.object(tracks,"run",side_effect=core.Problem("已停止")):
+            with self.assertRaisesRegex(core.Problem,"已停止"):
+                self.transcribe(allow_draft=True)
+        with wave.open(str(self.folder/"audio.wav"),"wb") as wav:
+            wav.setparams((1,2,self.rate,0,"NONE",""))
+            wav.writeframes(b"\x01\x00"*(2*self.rate))
+        core.save(self.folder/"audio.json",dict(seconds=2,sha256=core.fingerprint(self.folder/"audio.wav"),
+                                               media="d"*64))
+        def broken(cmd,*,cwd,**kw):
+            core.save(cwd/(cmd[cmd.index("-of")+1]+".srt"),b"broken\xff")
+        with patch.object(tracks,"run",side_effect=broken):
+            with self.assertRaises(fragments.Unresolved):
+                tracks.transcribe(self.folder,"auto",self.model,allow_draft=True)
+        self.assertFalse((self.folder/"tracks").exists())
+
     def test_rejects_unsafe_inputs_and_modified_checkpoints(self):
         source=fragments.inputs(self.folder,self.model,self.exe)
         current=self.plan()

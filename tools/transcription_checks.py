@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"tests"))
 from test_transcription_recovery import failed_job
 from test_speaker_groups import episode, turns
-from support import core
+from support import core, tracks
 from video_learning import speakers
 from video_learning.desk import server, service
 
@@ -126,6 +126,11 @@ def retry_controls(page,app,shots):
     # A text-only recovery does not finish an outstanding recording receipt.
     show(done,dict(retry,attemptKind="retry",recording={},stages=[dict(name="notes",state="failed")]))
     assert "转写完成" in card.inner_text() and "核对录后处理回执" in card.inner_text()
+    for n in (0,1):
+        show(dict(done,attemptKind="part",draftTrack="2"*16,pendingCount=n),
+             dict(retry,attemptKind="retry",recording={},stages=[dict(name="notes",state="failed")]))
+        assert "核对录后处理回执" in card.inner_text()
+        assert card.locator(".pill").inner_text()==("转写完成，1 段待核" if n else "转写完成")
     show(dict(done,attemptKind="retry"),dict(retry,attemptKind="retry",recording={}))
     assert card.locator(".pill").inner_text()=="完成" and "核对录后处理回执" not in card.inner_text()
     with app.tasks.mutex:
@@ -231,6 +236,87 @@ def grouping_controls(page,app,folder,shots):
         assert page.locator("body").evaluate("e=>e.scrollWidth<=innerWidth")
 
 
+def pending_controls(page,app,shots):
+    # The gap is beyond the first page, and its segment number is not its line number.
+    folder=episode(app,uid="c"*24)
+    uid=folder.name
+    rows=[dict(start=i,end=i+1,text="已核验文字") for i in range(90)]
+    rows.extend([dict(start=90.125,end=105.684,text="【第 120 段待核，请回听原音】"),
+                 dict(start=106,end=119,text="后一段已保留")])
+    original=tracks.register(folder,rows[:1],"fixture")["track"]
+    app.catalog.attach(uid,original)
+    tid=tracks.register(folder,rows,"本机待核草稿")["track"]
+    assert app.catalog.attach(uid,tid)["selected"]==original
+    with app.tasks.mutex:
+        app.tasks.history.insert(0,dict(id="c"*18,title="圆桌讨论",episode=uid,state="done",
+            created="2027-01-01T08:00:00+00:00",pendingCount=1,draftTrack=tid,message="已保存文字"))
+    page.evaluate("async()=>{await reload();await openView('queue')}")
+    button=page.locator("[data-op=pendingTask]")
+    button.click()
+    page.locator("#accept",has_text="切换并查看").wait_for()
+    assert app.detail(uid)["track"]==original
+    page.click("#accept")
+    for width in (1280,360):
+        page.set_viewport_size({"width":width,"height":820})
+        page.locator('#modal [data-op=retryPart]').wait_for()
+        assert "第 120 段" in page.locator("#modal").inner_text()
+        assert page.locator("#modal").evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+        if shots:
+            page.screenshot(path=shots/f"待核片段-{width}.png",animations="disabled")
+        page.click('#modal [data-op=listen]')
+        page.wait_for_function("()=>document.querySelector('#sample')?.currentTime>90.125")
+        page.click('#modal [data-op=retryPart]')
+        assert page.locator("#partModel").input_value()=="small"
+        assert page.locator("#partLanguage").input_value()=="auto"
+        assert "建议直接选「中文」" in page.locator("#modal").inner_text()
+        assert page.locator("#message").is_hidden()
+        assert page.locator("#modal").evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+        if width==1280:
+            page.keyboard.press("Escape")
+            page.click('[data-op=pendingParts]')
+    page.select_option("#partModel","base")
+    page.select_option("#partLanguage","zh")
+    if shots:
+        page.screenshot(path=shots/"单段重试-360.png",animations="disabled")
+    # Run the real queue and both fallback attempts. Stub only the installed model and inference.
+    attempts=[]
+    def predict(path,language,model,*,window,strategy,meter):
+        attempts.append((path,language,model.name,window,strategy))
+        return {"rows":[]}
+    with patch.object(app.components,"models",return_value={"small":"fixture-small","base":"fixture-base"}),\
+            patch.object(tracks,"transcribe",side_effect=predict):
+        page.click("#accept")
+        button.wait_for()
+    assert attempts==[(folder,"zh","fixture-base",(90.125,105.684),s) for s in ("conservative","beam")]
+    assert app.detail(uid)["track"]==tid
+    assert button.count()==1
+    button.click()
+    page.click('#modal [data-op=locatePart]')
+    page.locator('#line91.current').wait_for()
+    page.click('[data-op=export]')
+    assert "导出时会保留待核标记" in page.locator("#modal").inner_text()
+    page.keyboard.press("Escape")
+    page.click('[data-op=pendingParts]')
+    page.click('#modal [data-op=correct]')
+    assert page.locator('#after').input_value()==""
+    page.fill("#after","回听后补写的内容")
+    page.fill("#basis","原音核对")
+    page.click("#accept")
+    page.locator("#modal").wait_for(state="hidden")
+    assert not page.locator('[data-op=pendingParts]').count()
+    current=app.detail(uid)
+    assert current["track"]!=tid and current["rows"][90]["text"]=="回听后补写的内容"
+    assert tracks.load(folder,tid)[1]["rows"]==rows
+    page.evaluate("openView('queue')")
+    assert not button.count()
+    # The task follows the selected version, while the attempt keeps its original count.
+    for version,pending in ((tid,1),(current["track"],0)):
+        app.catalog.switch(uid,version,app.detail(uid)["rev"])
+        page.evaluate("async()=>{await reload();await openView('queue')}")
+        assert button.count()==pending
+        assert ("已完成，1 段待核" in page.locator("body").inner_text())==bool(pending)
+
+
 def verify(pw, home, shots, browser=None):
     app = service.Workspace(home/"library",home/"settings",inherit=False)
     old=failed_job()
@@ -244,7 +330,7 @@ def verify(pw, home, shots, browser=None):
                          (60,"cancelled",10,"cancelled")])]
     app.tasks.history=[old,sample]
     config=app.components.inspect()
-    config.update(tutorial="skip",model="small",local=True)
+    config.update(tutorial="skip",model="small",models={"small":"fixture","base":"fixture"},local=True)
     config["ready"].update(speakers=True,ffmpeg=True)
     folder=episode(app,duration=960)
     def predict(path,count):
@@ -272,6 +358,7 @@ def verify(pw, home, shots, browser=None):
                     controls(page,shots)
                 retry_controls(page,app,shots)
                 grouping_controls(page,app,folder,shots)
+                pending_controls(page,app,shots)
                 assert not errors,errors
         finally:
             http.shutdown()
