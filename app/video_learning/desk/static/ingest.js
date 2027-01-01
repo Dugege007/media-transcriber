@@ -38,8 +38,13 @@ function processFields(inDetail=false) {
     ${field('音频语言',`<select id="lang">${choices({auto:'自动检测',zh:'中文',en:'英语',ja:'日语',ko:'韩语',fr:'法语',de:'德语',es:'西班牙语'},'auto')}</select>`)}
     </div>
     ${can?`<div class="between">${check('split','分辨说话人',defaultMode==='align'||!!ui.series)}
-      <select id="count" aria-label="发言人数">${option(0,'自动判断人数',0)}${Array.from({length:16},(_,i)=>option(i+1,(i+1)+' 人',0)).join('')}${option('more','指定更多人数')}</select>
-      <input type="number" id="countExtra" min="17" max="100" placeholder="17 到 100" aria-label="更多人数" hidden></div>`:`<small>需要多人分段？${linkBtn('settings','安装分人组件','local')}</small>`}
+      <select id="count" aria-label="发言人数">${option(0,'自动判断人数',0)}${option('range','预计人数范围')}${Array.from({length:16},(_,i)=>option(i+1,(i+1)+' 人',0)).join('')}${option('more','指定更多人数')}</select>
+      <input type="number" id="countExtra" min="17" max="100" placeholder="17 到 100" aria-label="更多人数" hidden></div>
+      <div id="speakerLimits" class="stack tight" hidden>
+        <div class="fieldgrid">${field('最少人数','<input type="number" id="speakerMin" min="1" max="100" step="1" placeholder="1 到 100">')}
+        ${field('最多人数','<input type="number" id="speakerMax" min="1" max="100" step="1" placeholder="1 到 100">')}</div>
+        <small id="rangeHelp">先自动分组，超出范围时按最近的边界重分。上下限相同按固定人数处理。</small>
+      </div>`:`<small>需要多人分段？${linkBtn('settings','安装分人组件','local')}</small>`}
     <small id="processTip"></small>`
 }
 function bindProcess(){
@@ -52,6 +57,17 @@ function bindProcess(){
       $('#count').disabled=!$('#split').checked
       $('#countExtra').hidden=!$('#split').checked||$('#count').value!=='more'
       $('#countExtra').required=!$('#countExtra').hidden
+      $('#countExtra').disabled=$('#countExtra').hidden
+      const range=$('#split').checked&&$('#count').value==='range'
+      $('#speakerLimits').hidden=!range
+      for(const input of [$('#speakerMin'),$('#speakerMax')]){
+        input.disabled=!range
+        input.required=range
+        input.oninput=()=>{
+          const min=$('#speakerMin').valueAsNumber,max=$('#speakerMax').valueAsNumber
+          $('#speakerMax').setCustomValidity(min>max?'最少人数不能超过最多人数':'')
+        }
+      }
     }
     $('#processTip').textContent=mode==='align'?'保留底稿，生成新的分人版本。已命名的稿件请先切换到未命名的版本。':
       mode==='only'?'导入后打开资料，选择「转写服务」可单选或混选本机与在线模型。不会自动上传。':
@@ -62,8 +78,17 @@ function bindProcess(){
   sync()
 }
 function processing(){
-  const speakers=$('#split')?.checked?Number($('#count').value==='more'?$('#countExtra').value:$('#count').value):null
-  return {mode:$('#mode').value,model:$('#mode').dataset.model,speakers,lang:$('#lang').value}
+  const params={mode:$('#mode').value,model:$('#mode').dataset.model,speakers:null,lang:$('#lang').value}
+  if(!$('#split')?.checked)return params
+  const setting=$('#count').value
+  if(setting==='range'){
+    const min=$('#speakerMin').valueAsNumber,max=$('#speakerMax').valueAsNumber
+    if(![min,max].every(n=>Number.isInteger(n)&&n>=1&&n<=100))throw new Error('最少和最多人数均须为 1 到 100 的整数')
+    if(min>max)throw new Error('最少人数不能超过最多人数')
+    if(min===max)params.speakers=min
+    else params.speakerRange={min,max}
+  }else params.speakers=Number(setting==='more'?$('#countExtra').value:setting)
+  return params
 }
 let chosen=[],inflight=null,shouldAbort=false,skipped=0
 const missingFile='请先选择音视频文件'

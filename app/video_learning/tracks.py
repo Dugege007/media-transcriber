@@ -336,7 +336,8 @@ def transcribe(folder, language="auto", model=None, *, window=None, diarization=
                 meter(verified,covered/rate,(covered+following)/rate,cached)
     if failed:
         i,at = failed[0]
-        raise Problem(f"{stamp(at)} 第 {i} 段的文字超出语音范围或字幕无效，"
+        reason = "字幕格式或内容无效" if not plan.inspect(*endpoints[i-1:i+1])[0] else "文字超出语音范围或时间无效"
+        raise Problem(f"{stamp(at)} 第 {i} 段的{reason}，"
                       f"共 {len(failed)} 段待核，已保留其余 {verified} 段。请回听或查看恢复计划")
     if slices:
         return rows

@@ -125,7 +125,7 @@ class Meter:
             raise
         finally:
             with self.owner.mutex:
-                if code:
+                if code and not self.unresolved:
                     row.update(problemPart=part, problemAt=begin, code=code)
                 self.event("call_end", **details, code=code, elapsed=round(self.owner.clock()-start,3))
 

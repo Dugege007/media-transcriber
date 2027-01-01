@@ -9,8 +9,42 @@ import re
 import sys
 
 from . import jobs
-from .core import (child, digest, encoded, fingerprint, immutable, number, read, require,
+from .core import (Problem, child, digest, encoded, fingerprint, immutable, number, read, require,
                    run, seconds, stamp)
+
+
+class NoSpeech(Problem):
+    """A valid inference can still return no usable voice turns."""
+
+
+def options(params):
+    """Normalize every entry point without changing the legacy auto/off semantics."""
+    count = params.get("speakers")
+    require(count is None or type(count) is int and 0<=count<=100,
+            "发言人数应为自动或 1 到 100 的整数")
+    bounds = params.get("speakerRange")
+    if bounds is not None:
+        require(count is None, "预计人数范围与自动或固定人数只能选一种")
+        require(isinstance(bounds,dict) and set(bounds)=={"min","max"} and
+                all(type(n) is int and 1<=n<=100 for n in bounds.values()),
+                "请填写最少和最多人数，两项均为 1 到 100 的整数")
+        low,high = bounds["min"],bounds["max"]
+        require(low<=high,"最少人数不能超过最多人数")
+        if low<high:
+            return dict(speakers=None,speakerRange=dict(min=low,max=high))
+        count = low
+    return dict(speakers=count)
+
+
+def cli_options(value):
+    if value is None or value=="auto":
+        return dict(speakers=None if value is None else 0)
+    require(re.fullmatch(r"[0-9]{1,3}(?:-[0-9]{1,3})?",value),
+            "--speakers 请填写 auto、固定人数或人数范围，例如 2-6")
+    if "-" in value:
+        low,high = map(int,value.split("-"))
+        return options(dict(speakerRange=dict(min=low,max=high)))
+    return options(dict(speakers=int(value)))
 
 
 def speaker_id(value):
@@ -41,7 +75,9 @@ def fields(row):
 
 
 def normalize_turns(raw, duration):
-    require(isinstance(raw, list) and raw, "没有检测到有效发言，保留未分人的文字")
+    require(isinstance(raw, list), "发言分段格式无效")
+    if not raw:
+        raise NoSpeech("没有检测到有效发言，人数待核")
     turns = []
     for item in raw:
         start = round(seconds(item["start"]), 3)
@@ -80,11 +116,34 @@ def load(folder, version):
 
 def summary(version, data, reused=False):
     totals = Counter()
+    ends = {}
     for turn in data["turns"]:
-        totals[turn["speaker_id"]] += turn["end"] - turn["start"]
-    requested = data["settings"].get("count")
+        sid = turn["speaker_id"]
+        totals[sid] += max(0,turn["end"]-max(ends.get(sid,0),turn["start"]))
+        ends[sid] = max(ends.get(sid,0),turn["end"])
+    settings = data["settings"]
+    requested = settings.get("count")
+    bounds = settings.get("speakerRange")
+    short = sum(round(v,3)<20 for v in totals.values())
+    mismatch = bool(requested and requested!=len(totals))
+    if bounds:
+        mismatch = not bounds["min"]<=len(totals)<=bounds["max"]
+    reason = settings.get("decision","fixed" if requested else "auto")
+    suspect = (reason in ("auto","within") and len(totals)>=10 and short*2>=len(totals))
+    label = "自动判断" if not requested else f"指定 {requested} 人"
+    if bounds:
+        label = f"预计 {bounds['min']}～{bounds['max']} 人"
+    if reason=="merge":
+        label = "手动合并"
+    notice = "人数待核，分组数与设置不符" if mismatch else "声音可能被拆得过细，建议试听" if suspect else ""
+    if bounds and reason in ("lower","upper"):
+        end = "下限" if reason=="lower" else "上限"
+        label += f" · 自动 {settings['autoCount']} 组，按{end} {requested} 重分"
+        notice = notice or "按范围边界重分，建议试听"
     return {"diarization": version, "engine": data["engine"], "count": len(totals),
-            "requested": requested or "auto", "count_mismatch": bool(requested and requested != len(totals)),
+            "requested": requested or "auto", "count_mismatch": mismatch,
+            "speakerRange":bounds, "decision":reason, "autoCount":settings.get("autoCount"),
+            "shortCount":short, "suspect":suspect, "label":label, "notice":notice,
             "seconds": {k: round(v, 3) for k, v in totals.items()},
             "brief": [k for k, v in totals.items() if v < 2],
             "segments": len(data["turns"]), "reused": reused}

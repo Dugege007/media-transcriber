@@ -1,14 +1,57 @@
 'use strict'
+function groupLabel(g){
+  return [g.label,g.count+' 组',g.notice,g.diarization.slice(0,6)].filter(Boolean).join(' · ')
+}
+function selectedGroups(){
+  const items=(detail.groupings||[]).filter(g=>!g.error)
+  return items.find(g=>g.active)||items.find(g=>g.speakerRange)||items[0]
+}
+function groupingSummary(g){
+  return `<div class="stack tight wrap">
+    <small>${esc(g.label)}${g.active?' · 当前稿':''}</small>
+    <strong>${g.count} 个声音分组 · ${g.segments} 段发言</strong>
+    <small>${g.active?'手动确认 '+g.confirmed+' 人':'未关联当前稿'} · ${g.shortCount} 组累计不足 20 秒</small>
+    ${g.notice?info(g.notice+'。短发言也可能来自嘉宾。'):''}</div>`
+}
+function groupPanel(){
+  const g=selectedGroups()
+  if(!g)return detail.groupings?.length?info('分段无法核验，请检查原始文件。'):''
+  return `<div class="paper stack tight">${groupingSummary(g)}
+    <div class="actions">${btn('groups','分组与试听','sound','tiny pale',g.diarization)}
+    ${cfg.ready.speakers?linkBtn('local','调整人数'):''}</div></div>`
+}
+function groupSamples(g,sid){
+  const samples=g.clips[sid]||[],anchor=g.anchors[sid]
+  const play=(times,title)=>btn('listen',title,'play','tiny',[detail.id,...times].join(','))
+  return `<div class="actions">${samples.length?samples.map(ab=>play(ab,time(ab[0]))).join(''):
+    '<small>清晰独白不足，仅供核对</small>'+(anchor?play(anchor,'回听附近'):'')}</div>`
+}
+handlers.groups=version=>{
+  const items=detail.groupings.filter(g=>!g.error)
+  const g=items.find(x=>x.diarization===version)||selectedGroups()
+  popup('声音分组与试听',`${field('分人版本',`<select id="groupVersion">${items.map(x=>option(x.diarization,groupLabel(x),g.diarization)).join('')}</select>`)}
+    ${groupingSummary(g)}
+    <small>编号只在本期的这个版本内有效。点击时间试听，不会登记声音。</small>
+    <audio id="sample" hidden controls></audio>
+    ${Object.keys(g.seconds).sort().map(sid=>`<div class="paper stack tight">
+      <div class="between"><strong class="wrap">${esc(g.active?who(sid):sid)}</strong>
+        <small>${g.turnCounts[sid]} 段 · ${elapsed(g.seconds[sid])}</small></div>
+      ${groupSamples(g,sid)}</div>`).join('')}
+    ${items.length!==detail.groupings.length?info('有分段无法核验，已停用相应版本。'):''}`)
+  $('#groupVersion').onchange=e=>handlers.groups(e.target.value)
+}
 function voicesView(){
   const d=detail
   const can=d.has_audio&&cfg.ready.speakers
+  if(!d.people.length&&d.groupings?.length)return `<h2>本期声音</h2>${groupPanel()}`
   if(!d.people.length)return `<h2>本期人物</h2>
     <p class="muted">${!d.has_audio?'这份材料没有音轨。':can?'本地处理时开启分辨说话人。已有字幕可以沿用文字，只做分人。':'可选装分人组件，区分访谈嘉宾和不同主持人。'}</p>
     ${!d.has_audio?'':can?btn('local','设置分人','people','tiny'):btn('settings','查看组件','settings','tiny','local')}`
   const known=d.people.filter(s=>d.labels[s]&&!d.labels[s].automatic).length
-  return `<div class="between"><h2>本期人物 · ${d.people.length}</h2>
+  return `<div class="between"><h2>本期人物</h2>
     ${can&&d.series?btn('match','重新比对','sound','tiny'):!d.series?linkBtn('editItem','选择系列'):''}</div>
-    <small>已手动确认 ${known} 位。点击人物试听、标名字或记住声音。</small>
+    ${groupPanel()}
+    <small>稿中共 ${d.people.length} 个编号，已手动确认 ${known} 位。点击编号试听、标名字或记住声音。</small>
     <div class="stack tight">${d.people.map(sid=>{
       const label=d.labels[sid],m=d.matches[sid],p=db.people[m?.person],clips=d.clips[sid]||[]
       const desc=label?[sid,label.role].filter(Boolean).join(' · '):p?'可能是 '+p.name:clips.length?clips.length+' 段可试听':'暂无独立长片段'

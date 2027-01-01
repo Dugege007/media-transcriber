@@ -8,14 +8,12 @@ from ..core import Problem, child, digest, encoded, fingerprint, immutable, lock
 from .catalog import Catalog, series_of
 from .components import Components
 from .online import Online
-from . import assessment, reconcile, resume, review, timing, updates
+from . import assessment, grouping, reconcile, resume, review, timing, updates
 from .tasks import Tasks
 
 
 def validate(params):
-    count = params.get("speakers")
-    require(count is None or (isinstance(count,int) and not isinstance(count,bool) and 0 <= count <= 100),
-            "发言人数应为自动或 1 到 100")
+    speakers.options(params)
     require(params.get("lang","auto") in ("zh","en","ja","auto","ko","es","fr","de"), "请选择可用语言")
     require(params.get("mode","local") in ("local","only","align"), "处理方式无效")
 
@@ -121,7 +119,7 @@ class Workspace:
     def _process(self, uid, options, progress, *, tab_recording=False):
         validate(options)
         self.components.ensure("ffmpeg")
-        if options.get("speakers") is not None:
+        if options.get("speakers") is not None or options.get("speakerRange") is not None:
             self.components.ensure("speakers")
         folder = jobs.directory(self.home,uid)
         before = self.catalog.detail(uid)
@@ -129,7 +127,7 @@ class Workspace:
         if tid and not self.catalog.load()["episodes"].get(uid, {}).get("track"):
             self.catalog.attach(uid,tid)
         mode = options.get("mode","local")
-        count = options.get("speakers")
+        notice = ""
         with lock(folder):
             info = jobs.status(folder)
             require(info["languages"], "未找到声音轨道")
@@ -143,14 +141,23 @@ class Workspace:
                     src, meta = jobs.source_media(folder)
                     sound = media.extract_audio(src, meta, child(folder, "audio.wav"))
                     immutable(child(folder,"audio.json"), dict(sound,media=meta["sha256"]))
-            seg = None
-            if count is not None:
-                with timing.stage(progress,"speakers"):
-                    seg = speakers.diarize(folder,count)
+            try:
+                seg = grouping.detect(folder,options,progress)
+            except speakers.NoSpeech as exc:
+                seg,notice = None,str(exc)
+            if seg:
+                notice = grouping.describe(seg)
+                if hasattr(progress,"remember"):
+                    progress.remember(groupingResult={k:seg[k] for k in
+                        ("diarization","count","decision","autoCount","reused","autoReused","notice") if k in seg})
+                if seg["count_mismatch"]:
+                    seg = None
             if mode == "only":
                 message = "已保存 Ogg 片段和音轨" if tab_recording else "已保存原件和音轨"
-                return message+(f" · 分出 {seg['count']} 人" if seg else "")
+                return message+(" · "+notice if notice else "")
             if mode == "align":
+                if not seg and notice:
+                    return notice+"。原稿和原分段已保留"
                 require(tid and seg, "请先选择逐字稿和分人方式")
                 _, base = tracks.load(folder, tid)
                 require(not base.get("labels") or seg["diarization"] == base.get("diarization"),
@@ -173,20 +180,18 @@ class Workspace:
         with timing.stage(progress,"save"):
             selected = self.catalog.attach(uid,source_tid,replace=tid if mode == "align" else None)
         if selected["selected"] != source_tid:
-            return "新稿已另存。原版仍在使用，可从版本列表切换"
+            return "新稿已另存。原版仍在使用，可从版本列表切换"+(" · "+notice if notice else "")
         if seg:
             d = self.catalog.detail(uid)
-            prefix = f"检出 {seg['count']} 人"
-            if seg["count_mismatch"]:
-                prefix += "，与指定人数不符"
-            if d["series"] and not d["labels"]:
+            prefix = notice
+            if d["series"] and not d["labels"] and not seg["suspect"]:
                 progress("比对同系列已确认样本")
                 with timing.stage(progress,"match"):
                     matched = self.catalog.match(uid,source_tid,d["rev"])
                 n = sum(r["status"]=="auto" for r in matched["matches"].values())
                 prefix += f" · 匹配 {n} 人"
             return prefix+f" · {pending} 行归属待核"
-        return "本地转写完成"
+        return "本地转写完成"+(" · "+notice if notice else "")
 
     def submit_tab(self, source, options, cleanup=None):
         """Explicit file import only. No browser connection or automatic transcription."""
@@ -322,6 +327,7 @@ class Workspace:
             if audit:
                 result["audit"] = dict(audit, proposal=review.proposal(folder, result["track"]))
         result["diarizations"] = jobs.status(folder)["diarizations"]
+        result["groupings"] = grouping.gallery(folder,result["diarizations"],base if result["track"] else None)
         entries = []
         for rid in result["reports"]:
             try:

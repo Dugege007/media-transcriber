@@ -2,6 +2,7 @@
 import re
 from uuid import uuid4
 
+from .. import speakers
 from ..core import child, digest, read, require
 from . import assessment, batch, bridge
 from .service import export
@@ -9,7 +10,11 @@ from .service import export
 PREFIX = "media_transcriber_"
 STRING, UID = bridge.STRING, bridge.UID
 BOOL = {"type":"boolean"}
-SOURCES = {"sources":{"type":"array","minItems":1,"maxItems":100,"items":STRING}, "recursive":BOOL}
+LIMIT = {"type":"integer","minimum":1,"maximum":100}
+SOURCES = {"sources":{"type":"array","minItems":1,"maxItems":100,"items":STRING}, "recursive":BOOL,
+           "lang":STRING, "only":BOOL, "speakers":{"type":"integer","minimum":0,"maximum":100},
+           "speakerRange":{"type":"object","required":["min","max"],"additionalProperties":False,
+                           "properties":{"min":LIMIT,"max":LIMIT}}}
 TRACK = {"uid":UID, "track":STRING}
 REFERENCE = {**TRACK,"reference":STRING}
 
@@ -41,7 +46,7 @@ class Modules:
                 schema("scan","预检已授权的文件、文件夹、公开视频链接或 BV 号。不会下载。",
                        SOURCES,["sources"]),
                 schema("batch","仅在用户要求时导入并在本机转写。传入预检过的来源，返回各任务编号。",
-                       {**SOURCES, "lang":STRING, "speakers":bridge.INTEGER, "only":BOOL, "requestId":STRING},
+                       {**SOURCES, "requestId":STRING},
                        ["sources","requestId"]),
                 schema("task","按提交返回的编号查询单项进度。",{"task":STRING},["task"]),
                 schema("cancel","仅在用户明确要求时停止该连接本次提交的任务。",{"task":STRING},["task"])])
@@ -79,11 +84,9 @@ class Modules:
             env = self.app.components.inspect()
             return {k:env[k] for k in ("available","ready","local","model")}
         if action in ("scan","batch"):
-            count = args.get("speakers")
-            require(count is None or type(count) is int and 0 <= count <= 100, "请核对人数")
             require(type(args.get("only",False)) is bool, "请核对导入方式")
             opts = {"mode":"only" if args.get("only") else "local", "lang":args.get("lang","auto"),
-                    "speakers":count,"origin":self.origin}
+                    **speakers.options(args),"origin":self.origin}
             if action == "batch":
                 require(isinstance(args["requestId"],str) and args["requestId"].strip(), "请提供本次请求编号")
             result = batch.execute(args["sources"],opts,self.worker.submit if action=="batch" else None,

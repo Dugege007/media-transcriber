@@ -138,6 +138,10 @@ class Batch(Sandbox):
         opts = dict(sources=[str(self.wav)],only=True,requestId="试验编号")
         self.assertFalse(invoke("scan",sources=["BV17x411w7KC"])["ok"])
         self.assertEqual(invoke("scan",sources=opts["sources"])["count"],1)
+        for method in ("scan","batch"):
+            with self.assertRaises(core.Problem):
+                invoke(method,sources=opts["sources"],speakerRange={"min":5,"max":2},
+                       **({"requestId":"限制"} if method=="batch" else {}))
         self.assertFalse(app.tasks.list())
         def fake(path, options, update):
             self.assertEqual(path.read_bytes(),self.wav.read_bytes())
@@ -152,6 +156,12 @@ class Batch(Sandbox):
             self.assertTrue(again["items"][0]["reused"])
             self.assertEqual(again["items"][0]["task"],tid)
             self.assertEqual(mock.call_count,1)
+            changes = [invoke("batch",**opts,speakerRange={"min":low,"max":high})["items"][0]["task"]
+                       for low,high in ((2,3),(6,10),(1,100))]
+            app.tasks.queue.join()
+            self.assertEqual(len(set([tid,*changes])),4)
+            self.assertEqual([c.args[1]["speakerRange"] for c in mock.call_args_list[1:]],
+                             [{"min":2,"max":3},{"min":6,"max":10},{"min":1,"max":100}])
             self.assertEqual(invoke("task",task=tid)["state"],"done")
             self.assertEqual(ext.permitted(),{"a"*24})
             self.assertEqual(modules.Modules(app,worker,a).permitted(),{"a"*24})
@@ -160,6 +170,6 @@ class Batch(Sandbox):
             self.assertEqual(other.permitted(),set())
             with self.assertRaisesRegex(core.Problem,"本连接"):
                 other.call("media_transcriber_task",{"task":tid})
-            self.assertEqual(len(worker.call("tasks",{})),1)
+            self.assertEqual({t["id"] for t in worker.call("tasks",{})},{tid,*changes})
             self.assertNotIn(str(self.src),json.dumps(app.tasks.list(),ensure_ascii=False))
             self.assertFalse(list(app.catalog.base.glob("intake-*")))

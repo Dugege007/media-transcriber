@@ -32,7 +32,7 @@ def protect(raw, decrypt=False):
         ctypes.windll.kernel32.LocalFree(ctypes.c_void_p(out.data))
 
 
-def select_clips(track, folder=None):
+def select_clips(track, folder=None, *, spread=False):
     """Choose separate non-overlapping excerpts. Adjacent rows of one turn count once."""
     runs = []
     rows = track["rows"]
@@ -55,6 +55,12 @@ def select_clips(track, folder=None):
             start = a + .22
             choices[who].append([round(start, 3), round(min(b-.22, start+12), 3)])
         previous_end = max(previous_end, b)
+    if spread:
+        # Sample distinct periods across the episode as well as the clearest long clip.
+        def periods(v):
+            indices = {0,len(v)//2,len(v)-1,max(range(len(v)),key=lambda i:round(v[i][1]-v[i][0],3))}
+            return [v[i] for i in sorted(indices)]
+        return {k:periods(v) for k,v in choices.items()}
     return {k: sorted(sorted(v, key=lambda p: p[0]-p[1])[:4]) for k, v in choices.items()}
 
 

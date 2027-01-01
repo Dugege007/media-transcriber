@@ -9,7 +9,7 @@ import sys
 SCRIPTS = Path(__file__).resolve().parent
 # Isolated and embedded Python don't implicitly add the script's directory.
 sys.path.insert(0, str(SCRIPTS))
-from video_learning import jobs  # noqa: E402
+from video_learning import jobs, speakers  # noqa: E402
 from video_learning.core import Problem, lock, read, require  # noqa: E402
 from video_learning.desk import APP_ID, assessment, batch, bridge, connections, library_gate, modules, server, storage_dir  # noqa: E402
 from video_learning.desk.remote import Worker  # noqa: E402
@@ -54,7 +54,7 @@ def parser():
     b.add_argument("--preview",action="store_true",help="预检，不下载、不入库")
     b.add_argument("--only",action="store_true",help="仅导入")
     b.add_argument("--lang",default="auto")
-    b.add_argument("--speakers",help="auto 或人数")
+    b.add_argument("--speakers",help="auto、固定人数或预计范围，例如 2-6")
     b.add_argument("--series",default="")
     b.add_argument("--request-id",help="同一批重试使用同一编号，复用最近任务")
     r = sub.add_parser("rpc",help="通过本机工作台调用独立模块，参数为标准输入 JSON 对象")
@@ -71,7 +71,7 @@ def parser():
     a.add_argument("source")
     a.add_argument("--lang",default="auto")
     a.add_argument("--series",default="")
-    a.add_argument("--speakers",help="auto 或数字")
+    a.add_argument("--speakers",help="auto、固定人数或预计范围，例如 2-6")
     a.add_argument("--only", action="store_true",help="只保存原件和音轨")
     q = sub.add_parser("call",help="从标准输入接收单个 JSON 对象")
     q.add_argument("operation",choices=["newSeries","series","detail","editItem","label","match","manage",
@@ -147,8 +147,8 @@ def execute(a):
     if a.action=="changes":
         return assessment.export(a.home,a.uid,a.track,a.reference,fmt=a.format)
     if a.action=="batch":
-        count = 0 if a.speakers=="auto" else int(a.speakers) if a.speakers else None
-        options = dict(mode="only" if a.only else "local",lang=a.lang,speakers=count,series=a.series)
+        options = dict(mode="only" if a.only else "local",lang=a.lang,series=a.series,
+                       **speakers.cli_options(a.speakers))
         return batch.execute(a.sources,options,None if a.preview else worker.submit,a.request_id,
                              recursive=a.recursive,exclude=(a.home,a.state))
     app = create()
@@ -172,9 +172,9 @@ def execute(a):
     if a.action=="export":
         return {"content":export(a.home,a.uid,a.track or app.detail(a.uid)["track"],a.format)}
     if a.action=="import":
-        count = 0 if a.speakers=="auto" else int(a.speakers) if a.speakers else None
         source = a.source if "://" in a.source or a.source.startswith("BV") else Path(a.source)
-        options = dict(series=a.series,speakers=count,lang=a.lang,mode="only" if a.only else "local")
+        options = dict(series=a.series,lang=a.lang,mode="only" if a.only else "local",
+                       **speakers.cli_options(a.speakers))
         # Only one writer may reconcile or update tasks.json. Do not start a
         # persistent background server just to handle a synchronous import.
         if server.active(worker.entry):

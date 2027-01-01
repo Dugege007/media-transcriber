@@ -110,12 +110,14 @@ function checkAck(plan){
 }
 handlers.online=async()=>{
   cfg=await api('settings')
-  const {id:uid,diarizations:versions,title}=detail
+  const {id:uid,title}=detail
+  const versions=(detail.groupings||[]).filter(g=>!g.error)
+  const only=versions.length===1&&!versions[0].notice?versions[0].diarization:''
   const options=cfg.cloud.options
   if(!options.length)return handlers.settings('cloud')
   popup('选择转写服务',`<div class="between"><small>可选 1 到 4 项，结果合成一份稿。</small>${linkBtn('settings','管理服务','cloud')}</div>
      <div>${options.map(c=>serviceTile(c,true)).join('')}</div>
-     ${versions.length?field('发言人分段',`<select id="segmentation">${option('','不关联分段')}${versions.map(v=>option(v,v,versions.length===1?v:'')).join('')}</select>`):''}
+     ${versions.length?field('发言人分段',`<select id="segmentation">${option('','不关联分段',only)}${versions.map(g=>option(g.diarization,groupLabel(g),only)).join('')}</select>`):''}
      ${options.some(x=>x.provider==='local')?field('本机识别语言',`<select id="localLanguage">${choices({auto:'自动检测',zh:'中文',en:'英语',ja:'日语',ko:'韩语',fr:'法语',de:'德语',es:'西班牙语'},'auto')}</select>`):''}
      <small id="serviceNote"></small>`, '查看处理计划',async()=>{
        const selected=all('[name=asr]:checked').map(x=>configById(x.value))
