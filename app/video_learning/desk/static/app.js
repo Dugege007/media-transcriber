@@ -7,7 +7,7 @@ const token = location.hash.slice(1) || sessionStorage.getItem('access')
 if (location.hash) history.replaceState(null,'','/')
 const handlers = Object.create(null)
 const renderers = Object.create(null)
-const labels = {library:'资料库',queue:'处理任务',series:'节目系列',people:'常驻人物',notes:'学习笔记',settings:'设置与连接',detail:'精读'}
+const labels = {library:'资料库',queue:'处理任务',series:'节目系列',people:'常驻人物',notes:'学习笔记',learning:'校对学习库',settings:'设置与连接',detail:'精读'}
 const ui = {view:'library',series:'',query:'',layout:localStorage.getItem('layout') || 'grid',
             kind:'all',pane:'text',speaker:'',find:'',follow:true,config:'local'}
 let db, boot, cfg, detail, tasks=[], revision=0, pollTimer, toastTimer, submitAction, closing=false
@@ -130,7 +130,7 @@ document.addEventListener('keydown',e=>{
 function drawSide() {
   const nav=(key,n)=>`<button class="nav ${ui.view===key && !ui.series?'active':''}" ${attr('nav',key)}>${icon(key)}${labels[key]}${n?`<em>${n}</em>`:''}</button>`
   side.innerHTML=`<button class="brand" ${attr('nav','library')}><img src="/logo.svg" alt=""><span>音视频转写助手<small>Media Transcriber</small></span></button>
-    <nav>${nav('library',db.items.length)}${nav('queue',tasks.filter(active).length)}${nav('series') }${nav('people') }${nav('notes',db.notes.length)}</nav>
+    <nav>${nav('library',db.items.length)}${nav('queue',tasks.filter(active).length)}${nav('series') }${nav('people') }${nav('notes',db.notes.length)}${nav('learning')}</nav>
     <div><div class="navlabel">最近系列${tool('newSeries','新建系列','plus','','sm')}</div>
     ${Object.entries(db.series).slice(-6).reverse().map(([k,v])=>`<button class="nav ${ui.series===k?'active':''}" ${attr('collection',k)}><i class="pin" style="--tone:${tone(k)}"></i><span class="truncate">${esc(v.title)}</span></button>`).join('')||`<button class="nav" ${attr('newSeries')}>${icon('plus',16)}新建系列</button>`}</div>
     <div class="sidebottom">${nav('settings')}
@@ -165,6 +165,11 @@ async function openView(view,options={},navigation='push') {
     if(seq!==revision) return
     detail=data
   }
+  if(view==='learning'){
+    const data=await api('learning')
+    if(seq!==revision)return
+    study=data
+  }
   if(!renderers[view]) view='library'
   saveProgress()
   Object.assign(ui,{view,query:'',series:'',kind:'all',pane:'text',find:'',speaker:'',follow:true,at:null},options)
@@ -194,6 +199,11 @@ async function updated(message) {
     detail=data
     ui.at=oldPos??null
     if(ui.speaker && ui.speaker!=='?' && !data.people.includes(ui.speaker)) ui.speaker=''
+  }
+  if(ui.view==='learning'){
+    const data=await api('learning')
+    if(seq!==revision)return
+    study=data
   }
   draw()
   if(message)say(message)

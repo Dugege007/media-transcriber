@@ -3,7 +3,7 @@ from pathlib import Path
 import re
 import tempfile
 
-from .. import editions, jobs, media, sources, speakers, tracks
+from .. import editions, jobs, media, sounds, sources, speakers, tracks
 from ..core import Problem, child, digest, encoded, fingerprint, immutable, lock, read, require, stamp
 from .catalog import Catalog, series_of
 from .components import Components
@@ -82,7 +82,7 @@ class Workspace:
     def settings(self):
         cloud = self.online.settings()
         return {**self.components.inspect(), "api": any(x["provider"] != "review" for x in cloud["profiles"]),
-                "home": str(self.home), "cloud": cloud}
+                "home": str(self.home), "cloud": cloud, "soundKinds": sounds.KINDS}
 
     def prepare(self, source, options, progress, *, expected_hash=None):
         with lock(self.components.path):

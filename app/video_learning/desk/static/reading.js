@@ -184,6 +184,7 @@ function utterance(r){
   return `<article class="entry" id="line${r.line}">
     <button class="time" ${attr('seek',r.start)}>${time(r.start)}</button>
     <div class="grow">${name}${label?.automatic?' '+pill('自动','neutral'):''}
+      ${r.sound_kind?pill(r.sound_kind==='mixed'?'音乐中讲话':'无对白','neutral'):''}
       <button class="word" ${attr('seek',r.start)}>${highlight(r.text)}</button></div>
     ${tool('correct','校对第 '+r.line+' 行','edit',r.line)}</article>`
 }
@@ -244,6 +245,7 @@ handlers.pendingParts=()=>{
       <div class="actions">
         ${btn('listen','回听','play','tiny',[detail.id,row.start,row.end].join(','))}
         ${btn('correct','手动校对','','tiny',row.line)}
+        ${btn('markSound','标记无对白','','tiny',row.line)}
         ${btn('retryPart','单段重试','','tiny pale',row.line)}
       </div></div>`).join('')}`)
 }
@@ -272,7 +274,9 @@ handlers.retryPart=id=>{
       await queued()
     })
 }
-handlers.correct=id=>{
+handlers.markSound=id=>editLine(id,'music')
+handlers.correct=id=>editLine(id)
+function editLine(id,kind){
   const row=detail.rows.find(r=>r.line===+id)
   const gap=detail.pendingParts?.find(r=>r.line===row.line)
   const inUse=new Set([...detail.people,...Object.keys(selectedGroups()?.seconds||{})])
@@ -286,16 +290,25 @@ handlers.correct=id=>{
   popup(gap?'手动校对 · 第 '+gap.part+' 段':'校对第 '+id+' 行',`<div class="actions">${btn('listen',gap?partRange(row):time(row.start)+' – '+time(row.end),'play','tiny',detail.id+','+row.start+','+row.end)}
     <small>${esc(row.speaker_label)}</small></div><audio id="sample" controls hidden></audio>
     ${audit?candidateView(row):''}
-    ${field('原话',`<textarea id="after" rows="4" required maxlength="6000">${gap?'':esc(row.text)}</textarea>`)}
+    ${soundField(row,kind)}
+    <div id="spokenFields" class="stack">
+    ${field('原话',`<textarea id="after" rows="3" required maxlength="6000">${gap||nonSpeech(row.sound_kind)?'':esc(row.text)}</textarea>`)}
     ${detail.people.length?field('发言人',`<select id="correctSpeaker">${row.speaker_id?'':option('','保留待核状态')}${detail.people.map(s=>option(s,who(s),row.speaker_id)).join('')}${option(extra,'另用新编号 '+extra+'（仅本行）')}</select>`,'发言人校订仅影响本行，原音轨分组和声音档案保持不变。'):''}
-    ${field('校对依据','<input id="basis" required maxlength="320" placeholder="例如，回听后确认是第二位主持人">')}`,needsCheck?'确认本段':'另存校对版',async()=>{
-      await api('correct',{...base,line:+id,confirm:!!needsCheck,before:row.text,after:$('#after').value,
-        sid:$('#correctSpeaker')?.value||'',basis:$('#basis').value})
+    </div>
+    ${field('校对依据','<input id="basis" required maxlength="320" placeholder="例如，回听确认人名">')}
+    ${studyFields()}`,needsCheck?'确认本段':'另存校对版',async()=>{
+      const sound=$('#soundKind').value
+      const event=nonSpeech(sound)
+      const remember=$('#learnSample').checked
+      const saved=await api('learnConfirm',{...base,line:+id,confirm:!!needsCheck,before:row.text,
+        after:event?'':$('#after').value,kind:sound,sid:event?'':$('#correctSpeaker')?.value||'',
+        basis:$('#basis').value.trim(),remember,auto:remember&&$('#learnAuto').checked,
+        scope:$('#learnScope')?.value||'library'})
       if(ui.speaker==='?')ui.speaker=''
-      await updated(needsCheck?'已确认本段':'校对已另存，可切回旧版')
+      await updated(saved.sample?'已保存校对，样本可在「校对学习库」回听':needsCheck?'已确认本段':'校对已另存，可切回旧版')
     })
   if(audit)modal.classList.add('wide')
-  if(needsCheck)$('#basis').placeholder='请填写依据，或点选候选后核对'
+  bindStudy(row)
 }
 function notesView(){
   return detail.notes.length?detail.notes.slice().sort((a,b)=>a.at-b.at).map(n=>noteCard(n,true)).join(''):

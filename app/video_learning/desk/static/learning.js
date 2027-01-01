@@ -1,0 +1,108 @@
+'use strict'
+// Fetched only when the local learning view is opened.
+let study
+const nonSpeech=k=>!!k&&k!=='speech'&&k!=='mixed'
+function soundField(row,selected){
+  const list=cfg.soundKinds
+  const current=selected||row.sound_kind||'speech'
+  const group=(title,events)=>`<optgroup label="${title}">${Object.entries(list)
+    .filter(([k])=>nonSpeech(k)===events).map(([k,v])=>option(k,v,current)).join('')}</optgroup>`
+  return field('声音类型',`<select id="soundKind">${group('有对白',false)}${group('无对白',true)}</select>`)+
+    '<div id="soundResult" class="notice green" hidden></div>'
+}
+function studyFields(){
+  return `<div class="paper stack tight">
+    ${check('learnSample','保存为本地学习样本')}
+    <div id="learnOptions" class="stack tight" hidden>
+      <small>保留校对记录和原音位置，只在本资料库使用。可随时在校对学习库撤回。</small>
+      ${detail.series?field('适用范围',`<select id="learnScope">${option('series','仅本系列 · '+seriesName(detail.series),'series')}${option('library','整个资料库')}</select>`):''}
+      ${check('learnAuto','允许遇到完全相同的录音时自动复用')}
+    </div></div>`
+}
+function bindStudy(row){
+  const refresh=()=>{
+    const kind=$('#soundKind').value, event=nonSpeech(kind)
+    $('#spokenFields').hidden=event
+    $('#after').disabled=event
+    $('#soundResult').hidden=!event
+    $('#soundResult').textContent='逐字稿中显示【'+cfg.soundKinds[kind]+'】，摘要将跳过这一段。听到说话声时，请选「音乐中讲话」。'
+    $('#basis').required=!event
+    $('#basis').placeholder=event?'可选，默认记录回听确认的声音类型':'例如，回听确认人名'
+    $('#learnOptions').hidden=!$('#learnSample').checked
+    $('#learnAuto').disabled=!$('#learnSample').checked||kind==='silence'
+    if($('#learnAuto').disabled)$('#learnAuto').checked=false
+    if($('#learnSample').checked)$('#accept').textContent='保存并收录'
+    else $('#accept').textContent=event?'确认无对白':detail.audit&&!detail.audit.reviewed.includes(row.line)?'确认本段':'另存校对版'
+  }
+  $('#soundKind').onchange=refresh
+  $('#learnSample').onchange=refresh
+  refresh()
+}
+function sampleAt(id){return study.samples.find(s=>s.id===id)}
+function studyState(s){
+  return s.state==='withdrawn'?pill('已撤回','neutral'):s.state==='paused'?pill('已暂停','neutral'):
+    s.auto?pill('允许自动复用'):pill('仅供参考','neutral')
+}
+function studyRow(s){
+  return `<article class="learnRow">
+    <div class="learnBody">
+      <div class="actions">${pill(study.kinds[s.kind],nonSpeech(s.kind)?'wait':'')}${studyState(s)}
+        <small>${esc(s.series?seriesName(s.series):'整个资料库')}</small></div>
+      <h3 class="wrap">${esc(nonSpeech(s.kind)?itemName(s.episode):s.text)}</h3>
+      <small class="wrap">${esc([!nonSpeech(s.kind)&&itemName(s.episode),s.who,partRange(s),date(s.updated)].filter(Boolean).join(' · '))}</small>
+    </div>
+    <div class="actions">${btn('studyListen','回听','play','tiny',s.id)}${btn('studyDetail','查看记录','right','tiny pale',s.id)}</div>
+  </article>`
+}
+function studyRows(){
+  const q=$('#learnFind').value.trim()
+  const rows=study.samples.filter(s=>(ui.kind==='all'||(ui.kind==='sound')===nonSpeech(s.kind))
+    &&(!q||includes([itemName(s.episode),study.kinds[s.kind],s.who,s.text,s.before,s.basis].join(' '),q)))
+  const count=rows.length
+  const start=(ui.studyPage||0)*30
+  $('#learnList').innerHTML=count?rows.slice(start,start+30).map(studyRow).join(''):
+    empty('learning',q?'没有匹配的记录':'还没有收录样本',q?'换个关键词试试。':'在逐字稿点校对，回听并确认内容，勾选「保存为本地学习样本」。',btn('nav','去资料库','library','pale','library'))
+  $('#learnPages').innerHTML=count>30?`<small>第 ${start+1}–${Math.min(start+30,count)} 条，共 ${count} 条</small><div class="actions">
+    ${start?btn('studyPage','上一页','','tiny',ui.studyPage-1):''}
+    ${start+30<count?btn('studyPage','下一页','','tiny',(ui.studyPage||0)+1):''}</div>`:''
+}
+function drawStudy(){
+  const voice=study.samples.filter(s=>!nonSpeech(s.kind)).length
+  const groups={all:'全部 · '+study.samples.length,voice:'语音 · '+voice,sound:'非语音 · '+(study.samples.length-voice)}
+  page.innerHTML=heading('校对学习库','保存回听确认的原话和声音类型。只有授权的相同录音才能自动填录。',btn('refresh','刷新','','tiny'))+
+    `<div class="studyPanel panel">
+      <div class="learnTools">${tabs('studyFilter',groups,ui.kind)}
+      <label class="search">${icon('search',16)}<input type="search" id="learnFind" placeholder="搜索节目、原话或类型" aria-label="搜索学习记录"></label></div>
+      <div id="learnList"></div><div id="learnPages" class="between"></div></div>`
+  ui.studyPage=0
+  $('#learnFind').oninput=()=>{ui.studyPage=0;studyRows()}
+  studyRows()
+}
+renderers.learning=drawStudy
+handlers.studyFilter=kind=>{ui.kind=kind;drawStudy()}
+handlers.studyPage=n=>{ui.studyPage=Number(n);studyRows();page.scrollIntoView()}
+function sampleDetail(s){
+  return `<div class="stack tight"><b class="wrap">${esc(itemName(s.episode))}</b>
+    <small>${partRange(s)} · 第 ${s.line} 行 · ${esc(study.kinds[s.kind])}</small>
+    <div class="actions">${btn('playStudy','回听原音','play','tiny',s.id)}${studyState(s)}</div>
+    <audio id="sample" controls hidden></audio></div>
+    <div class="paper stack tight wrap"><small>收录前 · ${esc(s.engine)}</small><span>${esc(s.before)}</span>
+    <small>核实后${s.who?' · '+esc(s.who):''}</small><b>${esc(s.text)}</b></div>
+    <div class="stack tight wrap"><small>校对依据</small>${esc(s.basis)}
+    <small>${esc(s.series?seriesName(s.series):'整个资料库')} · ${esc(date(s.updated))}</small></div>
+    <div class="actions">${linkBtn('studyOpen','打开原资料',s.id)}</div>`
+}
+handlers.studyDetail=id=>popup('样本记录',sampleDetail(sampleAt(id)))
+handlers.studyListen=async id=>{
+  handlers.studyDetail(id)
+  await handlers.playStudy(id,$('#modal [data-op=playStudy]'))
+}
+handlers.playStudy=async (sample,b)=>{
+  const cue=await api('learnListen',{sample})
+  if(b.isConnected&&modal.open)await handlers.listen([cue.episode,cue.start,cue.end].join(','),b)
+}
+handlers.studyOpen=id=>{
+  const s=sampleAt(id)
+  shutdownModal()
+  return openView('detail',{uid:s.episode,at:s.start})
+}

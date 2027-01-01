@@ -1,5 +1,6 @@
 'use strict'
 const glyphs = {
+  learning:'M3 6a3 3 0 0 1 3-3h13a2 2 0 0 1 2 2v16H6a3 3 0 0 1 0-6h15M3 6v12M8 8v3m4-5v7m4-5v3',
   library:'M3 4v16M7 4h4v16H7zM14 5l4-1 4 15-4 1z',
   queue:'M4 5h16M4 12h9M4 19h6M16 14v7l6-3.5z',
   series:'M3 10h18v11H3zM5 6h14M8 2h8M10 13l5 2.5-5 2.5z',
