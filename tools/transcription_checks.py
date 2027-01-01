@@ -61,6 +61,78 @@ def controls(page, shots):
         page.keyboard.press("Escape")
 
 
+def retry_controls(page,app,shots):
+    original=app.tasks.history
+    old=original[0]
+    imported=dict(old,id="1"*18,title="离线样例.mp3",state="done",lanes=[],message="已导入")
+    other=dict(old,id="2"*18,lanes=[dict(old["lanes"][0],model="base",name="本机 Whisper base")])
+    # Older workspaces have parentTask but no attemptKind, even for separate outputs.
+    draft=dict(imported,id="3"*18,title="另存待核草稿 · 离线样例",parentTask=old["id"])
+    ordinary=dict(imported,id="4"*18,title="普通转写 · 离线样例",parentTask=old["id"])
+    retry=dict(old,id="5"*18,title="续转 · 离线样例",parentTask=old["id"],elapsed=21,message="修复未通过",
+               created="2027-01-01T07:32:00+00:00",
+               lanes=[dict(old["lanes"][0],elapsed=21,message="修复未通过")])
+    running=dict(retry,state="running",message="已复用 117 段，正在修复第 118 段",
+                 lanes=[dict(old["lanes"][0],state="running",startTime=app.tasks.clock()-21,message="",reused=117)])
+    done=dict(retry,id="6"*18,parentTask=retry["id"],attemptKind="resume",state="done",message="已保存文字",
+              created="2027-01-01T07:33:00+00:00",
+              lanes=[dict(old["lanes"][0],state="done",count=122,message="",elapsed=19)])
+
+    def show(*attempts):
+        with app.tasks.mutex:
+            app.tasks.history=[*attempts,old,other,draft,ordinary,imported]
+        page.evaluate("poll()")
+        assert page.locator(".taskHead h3").all_inner_texts()==[
+            old["title"],other["title"],draft["title"],ordinary["title"],imported["title"]]
+
+    card=page.locator("article.sheet").filter(has=page.locator("[data-op=taskAttempts]"))
+    with app.tasks.mutex:
+        app.tasks.history=[running,old,imported]
+    page.evaluate("poll()")
+    assert page.locator("article.sheet").count()==2 and "续转中" in card.inner_text()
+    if shots:
+        page.set_viewport_size({"width":1280,"height":820})
+        page.locator("#toast").wait_for(state="hidden")
+        page.screenshot(path=shots/"续转中.png",animations="disabled")
+    show(running)
+    assert card.locator("[data-op=cancel]").get_attribute("data-id")==retry["id"]
+    assert not card.locator("[data-op=recovery]").count() and "需处理" not in card.inner_text()
+    show(dict(retry,state="cancelled",lanes=[]))
+    assert card.locator("[data-op=recovery]").get_attribute("data-id")==old["id"]
+    show(retry)
+    assert card.locator("[data-op=recovery]").get_attribute("data-id")==retry["id"]
+    show(done,retry)
+    assert card.locator("[data-op=taskInfo]").get_attribute("data-id")==done["id"]
+    assert "转写完成" in card.inner_text() and not card.locator("[data-op=recovery]").count()
+    page.evaluate("uid=>handlers.historyTimes(uid)",old["episode"])
+    assert page.locator("#modal [data-op=recovery]").evaluate_all("links=>links.map(l=>l.dataset.id)")==[other["id"]]
+    page.keyboard.press("Escape")
+    for width in (1280,360):
+        page.set_viewport_size({"width":width,"height":820})
+        assert page.locator("body").evaluate("e=>e.scrollWidth<=innerWidth")
+        card.locator("[data-op=taskAttempts]").click()
+        rows=page.locator("#modal details")
+        rows.first.wait_for()
+        assert rows.count()==3 and not page.locator("#modal [data-op=recovery]").count()
+        rows.first.locator("summary").click()
+        first=rows.filter(has_text=old["message"])
+        if not first.evaluate("e=>e.open"):
+            first.locator("summary").click()
+        assert "56 分 56 秒" in first.inner_text() and first.inner_text().count(old["message"])==1
+        assert page.locator("#modal").evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+        if shots:
+            page.screenshot(path=shots/f"历次执行-{width}.png",animations="disabled")
+        page.keyboard.press("Escape")
+    # A text-only recovery does not finish an outstanding recording receipt.
+    show(done,dict(retry,attemptKind="retry",recording={},stages=[dict(name="notes",state="failed")]))
+    assert "转写完成" in card.inner_text() and "核对录后处理回执" in card.inner_text()
+    show(dict(done,attemptKind="retry"),dict(retry,attemptKind="retry",recording={}))
+    assert card.locator(".pill").inner_text()=="完成" and "核对录后处理回执" not in card.inner_text()
+    with app.tasks.mutex:
+        app.tasks.history=original
+    page.evaluate("poll()")
+
+
 def grouping_controls(page,app,folder,shots):
     uid=folder.name
     def show():
@@ -198,6 +270,7 @@ def verify(pw, home, shots, browser=None):
                           uid=folder.name,signature="c"*64,ordinary=dict(parts=9,reusable=0,signature="d"*64))
                 with patch.object(app,"recovery",return_value=demo):
                     controls(page,shots)
+                retry_controls(page,app,shots)
                 grouping_controls(page,app,folder,shots)
                 assert not errors,errors
         finally:

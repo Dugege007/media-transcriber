@@ -95,6 +95,7 @@ class Delivery(Sandbox):
         self.assertFalse(self.prepared.called)
         row = self.send(retry=old["request"])
         self.assertEqual(self.receipts()[row["key"]]["state"], "done")
+        self.assertNotIn("parentTask", self.app.tasks.list()[0])
         self.assertEqual(self.prepared.call_count, 1)
         # Simulate an intent that has lost both queue and receipt evidence.
         path = self.store.folder(self.uid)/"receipts"/(row["key"]+".json")
@@ -102,6 +103,27 @@ class Delivery(Sandbox):
         self.assertEqual(self.send()["state"],"unknown")
         self.assertEqual(self.send(retry="a"*64)["state"], "unknown")
         self.assertEqual(self.prepared.call_count, 1)
+
+    def test_retry_links_only_the_previous_execution_of_this_step(self):
+        self.prepared.side_effect = core.Problem("未能保存")
+        first = self.send()
+        self.assertEqual(self.receipts()[first["key"]]["state"], "failed")
+        second = self.send(retry=first["request"])
+        self.assertEqual(self.receipts()[second["key"]]["state"], "failed")
+        with patch.object(self.app.tasks, "save", side_effect=OSError("disk full")), self.assertRaises(OSError):
+            self.send(retry=second["request"])
+        missed = self.receipts()[first["key"]]
+        self.assertFalse(missed["task"])
+        self.prepared.side_effect = self.process
+        retry = self.send(retry=missed["request"])
+        self.assertEqual(self.receipts()[retry["key"]]["state"], "done")
+        self.send("local")
+        self.app.tasks.queue.join()
+        other, latest, failed, old = self.app.tasks.list()
+        self.assertNotIn("parentTask", other)
+        self.assertEqual((latest["attemptKind"], latest["parentTask"]), ("retry", failed["id"]))
+        self.assertEqual(failed["parentTask"], old["id"])
+        self.assertEqual((old["state"], old["message"]), ("failed", "未能保存"))
 
     def test_lost_submit_response_and_concurrent_new_version(self):
         entered, release = threading.Event(), threading.Event()

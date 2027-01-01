@@ -209,13 +209,13 @@ handlers.laneInfo=value=>{
   const r=t?.lanes.find((row,i)=>(row.lane||i+1)===Number(no))
   if(r)popup('服务进度',laneDetail(r,t.lanes)+'<small>标“约”的百分比按当前速度估算，最终以通过校验的结果为准。</small>')
 }
-function attemptDetail(t){
-  return `<div class="stack tight wrap"><b>${taskTiming(t)}</b>${timeDetail(t)}
+function attemptDetail(t,source=canRecover(t)?t:null){
+  return `<div class="stack tight wrap">${timeDetail(t)}
     <small>任务 ${esc(t.id)}${t.parentTask?' · 接续 '+esc(t.parentTask):''}</small>
     ${(t.stages||[]).map(s=>`<div class="between"><span>${esc(stageLabels[s.name]||s.name)}</span><span>${used(s)}</span></div>`).join('')}
     ${(t.lanes||[]).map(r=>laneDetail(r,t.lanes)).join('')}
-    ${t.message?info(t.message,t.state==='done'):''}
-    ${canRecover(t)?linkBtn('recovery','查看恢复计划',t.id):''}
+    ${t.message&&!t.lanes?.some(r=>r.message===t.message)?info(t.message,t.state==='done'):''}
+    ${source?linkBtn('recovery','查看恢复计划',source.id):''}
     ${t.logIssue?info('日志未完整保存，请检查资料库空间。'):''}</div>`
 }
 function canRecover(t){
@@ -242,6 +242,7 @@ function confirmServiceRecovery(plan,task){
 handlers.recovery=async task=>{
   const t=tasks.find(row=>row.id===task)
   if(!t)return say('该任务已不在最近记录中，请从资料详情重新选择转写方式。')
+  if(!queueGroups().some(group=>recoverySource(group)===t))return say('任务状态已更新，请查看最新进度。')
   say('正在核验原设置与已保存的结果…')
   let p
   try{p=await api('recovery',{task})}
@@ -309,8 +310,8 @@ handlers.ordinary=async uid=>{
   }
 }
 handlers.taskInfo=id=>{
-  const t=tasks.find(x=>x.id===id)
-  if(t)popup('本次用时',attemptDetail(t)+linkBtn('diagnosis','导出脱敏诊断摘要',t.id))
+  const group=queueGroups().find(rows=>rows[0].id===id)
+  if(group)popup('本次用时',`<b>${taskTiming(group[0])}</b>`+attemptDetail(group[0],recoverySource(group))+linkBtn('diagnosis','导出脱敏诊断摘要',id))
 }
 handlers.diagnosis=async task=>{
   const data=await api('diagnosis',{task})
@@ -320,11 +321,20 @@ handlers.diagnosis=async task=>{
   a.click()
   setTimeout(()=>URL.revokeObjectURL(a.href),10000)
 }
+function attemptList(rows){
+  const sources=new Map(queueGroups().map(group=>[group[0].id,recoverySource(group)]))
+  return rows.map((t,i)=>`<details class="paper wrap" ${!i?'open':''}>
+    <summary>${esc(date(t.created||t.at))} · ${esc(t.interrupted?'已中断':t.state==='failed'?'失败':jobStates[t.state]||'待核')} · ${taskTiming(t)}</summary>
+    ${attemptDetail(t,sources.get(t.id)||null)}
+    ${t.event==='task_end'?'':linkBtn('diagnosis','导出脱敏诊断摘要',t.id)}</details>`).join('')
+}
+handlers.taskAttempts=id=>{
+  const group=queueGroups().find(rows=>rows[0].id===id)
+  if(group)popup('执行记录',attemptList(group))
+}
 handlers.historyTimes=async uid=>{
   const rows=await api('attempts',{uid})
-  popup('历次处理记录',rows.length?rows.map((t,i)=>`<details class="paper" ${!i?'open':''}>
-    <summary>${esc(date(t.created||t.at))} · ${esc(t.interrupted?'已中断':jobStates[t.state]||'待核')} · ${taskTiming(t)}</summary>
-    ${attemptDetail(t)}</details>`).join(''):info('暂无本期处理记录。',true))
+  popup('历次处理记录',rows.length?attemptList(rows):info('暂无本期处理记录。',true))
 }
 handlers.retryLogs=async()=>{
   const r=await api('retryLogs')

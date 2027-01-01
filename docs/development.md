@@ -37,6 +37,8 @@ python -B -X utf8 app/studio.py --isolated batch "圆桌" --preview --speakers 4
 
 任务的 `elapsed` 与 `wait` 分别表示执行秒数和排队秒数。各路 `lanes` 单独记录 `elapsed`、`verified`、`reused` 和 `calls`。`calls` 包含局部修复时实际发生的调用。旧版 `count` 只代表处理数。时间戳按 UTC 写入，间隔用单调时钟测量，异常退出不补算停机时长。
 
+`rpc tasks` 仍按执行倒序返回独立编号。工作台用 `parentTask` 关联前一次执行，`attemptKind` 为 `resume`（续转）或 `retry`（录后重试）时在原卡片展示最新进度。`ordinary`（另开普通转写）和 `draft`（另存草稿）单独展示，避免将派生成果当作原转写成功。0.7.0 的关联记录按当时的固定标题前缀区分，缺少关联编号时保留独立卡片。
+
 ## 测试与自检
 
 ```powershell

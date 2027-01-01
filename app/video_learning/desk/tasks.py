@@ -116,7 +116,7 @@ class Tasks:
         return True
 
     def submit(self, title, func, uid="", cleanup=None, request=None, origin=None, completed=None,
-               *, live_only=False, parent=None, plan=None):
+               *, live_only=False, parent=None, attempt_kind="resume", plan=None):
         with self.mutex:
             if request is not None:
                 require(isinstance(request, str) and re.fullmatch("[a-f0-9]{64}",request), "请求编号格式不符")
@@ -136,6 +136,8 @@ class Tasks:
             if parent:
                 require(re.fullmatch("[a-f0-9]{18}",parent), "原任务编号无效")
                 task["parentTask"] = parent
+                # A derived draft or a new segmentation is not a successful retry.
+                task["attemptKind"] = attempt_kind
             if plan:
                 task["plan"] = plan
             previous = self.history

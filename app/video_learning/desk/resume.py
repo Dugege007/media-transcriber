@@ -104,4 +104,4 @@ def start(app, task, signature, *, draft=False, ordinary=False):
     title = ("另存待核草稿 · " if draft else "普通转写 · " if ordinary else "续转 · ")+app.catalog.detail(uid)["title"]
     # Only collapse concurrent clicks. A failed draft must be retryable, and
     # registering identical draft content already reuses its stored version.
-    return app.tasks.submit(title,work,uid,request=request,parent=task,live_only=True)
+    return app.tasks.submit(title,work,uid,request=request,parent=task,attempt_kind=mode,live_only=True)

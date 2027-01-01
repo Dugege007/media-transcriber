@@ -328,6 +328,7 @@ class Speech(DeskFixture):
             done=self.app.tasks.list()[0]
             self.assertEqual(done["state"],"done",done)
             self.assertEqual(done["parentTask"],failure["id"])
+            self.assertEqual(done["attemptKind"],"resume")
             self.assertEqual(remote.call_count,2)
             self.assertEqual([c["calls"] for c in done["lanes"]],[0,2])
             self.assertEqual(done["lanes"][0]["reused"],2)

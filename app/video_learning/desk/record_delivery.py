@@ -122,9 +122,15 @@ def submit(app, store, record, revision, version, mode, opts, confirmed, retry=N
         # Hold the queue lock through intent -> enqueue -> receipt. The worker
         # cannot finish and have its terminal result overwritten by 'queued'.
         with app.tasks.mutex:
+            parent = previous.get("task") if previous else None
+            if attempts and not parent:
+                # A failed enqueue wrote a receipt but never got a task ID.
+                prior = set(attempts)
+                parent = next((j["id"] for j in app.tasks.history if j.get("request") in prior), None)
             _write(dest, row)
             try:
-                app.tasks.submit(path.name, action, request=request, completed=complete)
+                app.tasks.submit(path.name, action, request=request, completed=complete,
+                                 parent=parent, attempt_kind="retry")
             except (OSError, Problem):
                 # Tasks.submit rolls back the in-memory job before raising.
                 # If the outcome is ambiguous, preserve the intent for reconciliation.

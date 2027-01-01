@@ -230,6 +230,7 @@ class LateOverrun(Sandbox):
         finished=app.tasks.list()[0]
         self.assertEqual(finished["state"],"done",finished)
         self.assertEqual(finished["parentTask"],job["id"])
+        self.assertEqual(finished["attemptKind"],"resume")
         self.assertEqual(finished["lanes"][0]["reused"],117)
         self.assertEqual(finished["lanes"][0]["calls"],6)
         self.assertEqual(app.detail(self.folder.name)["track"],selected)
@@ -244,6 +245,7 @@ class LateOverrun(Sandbox):
             app.rpc("resumeOrdinary",dict(task=job["id"],signature=alt["signature"]))
             app.tasks.queue.join()
         item=app.tasks.list()[0]
+        self.assertEqual(item["attemptKind"],"ordinary")
         self.assertEqual(item["state"],"done",item)
         self.assertEqual(len(self.inferences),9)
         self.assertEqual(item["lanes"][0]["model"],"small")
@@ -287,6 +289,7 @@ class LateOverrun(Sandbox):
             app.tasks.queue.join()
             self.assertNotIn(saved,(cancelled,failed))
             self.assertEqual(app.tasks.list()[0]["state"],"done")
+            self.assertEqual({t["attemptKind"] for t in app.tasks.list()[:3]},{"draft"})
             self.assertEqual(len(tracks.versions(self.folder)),1)
             run.assert_not_called()
 
