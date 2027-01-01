@@ -27,10 +27,10 @@ TESTS = ("support.py", "test_assessment.py", "test_batch.py", "test_components.p
          "test_studio_release.py", "test_studio_speech.py", "test_video_learning_windows.py")
 DESK += ["recorder", "recording_notes", "wasapi", "programme", "player", "local_clock"]
 DESK += ["grouping","journal","resume","partial"]
-DESK += ["learning", "learn_audio", "learn_hints", "learn_terms"]
+DESK += ["learning", "learn_audio", "learn_hints", "learn_terms", "learn_backup"]
 DESK += ["record_store", "smart_recorder", "wave_match", "record_edit", "record_delivery"]
 STATIC += ["recorder.js", "recorder.css", "smart-recording.js", "record-review.js"]
-STATIC += ["learning.js","learn-terms.js"]
+STATIC += ["learning.js","learn-terms.js","learn-control.js"]
 CHROME = ("manifest.json sources.json open.js panel.html panel.css panel.mjs candidates.mjs audio.mjs "
           "guard.mjs capture.html capture.mjs take.mjs take-ui.mjs podcast.mjs podcast-ui.mjs").split()
 TESTS += ("test_recorder.py", "test_recording_notes.py", "test_wasapi.py", "test_programme.py")

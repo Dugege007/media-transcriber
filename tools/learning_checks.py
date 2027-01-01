@@ -1,8 +1,10 @@
 """Local workbench end-to-end checks. Only isolated synthetic fixtures and a loopback server."""
 import argparse
+import json
 from pathlib import Path
 import sys
 import threading
+import wave
 from unittest.mock import patch
 
 from playwright.sync_api import sync_playwright
@@ -11,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"tests"))
 from test_learning import LearningFixture, softer
 from video_learning.desk import server
-from support import tracks
+from support import core, tracks
 
 
 def capture(page, shots, name):
@@ -130,6 +132,94 @@ def vocabulary(page,case,shots):
     assert len(case.learned()["samples"])==2
 
 
+def reuse(page,case,shots):
+    uid = case.second(ident="c",text=None)["uid"]
+    model,exe = case.root/"model.bin",case.root/"whisper"
+    core.save(model,b"weights")
+    core.save(exe,b"cli")
+    calls = []
+    def run(cmd,*,cwd,**kwargs):
+        with wave.open(str(cwd/cmd[cmd.index("-f")+1]),"rb") as clip:
+            calls.append(clip.getnframes())
+        core.save(cwd/(cmd[cmd.index("-of")+1]+".srt"),"1\n00:00.000 --> 00:01.000\n对白\n".encode())
+    with patch.object(tracks,"tool",return_value=str(exe)),patch.object(tracks,"run",side_effect=run), \
+            patch.object(case.app.components,"ensure"),patch.object(case.app.components,"models",return_value={"small":str(model)}):
+        case.app.local(uid,dict(mode="local",model="small"))
+        case.app.tasks.queue.join()
+    task = case.rpc("tasks",{})[0]
+    assert task["state"]=="done" and task["learnedCount"]==1,task
+    assert calls==[160000,327056],calls
+    page.evaluate("updated()")
+    page.evaluate("uid=>openView('detail',{uid})",uid)
+    page.click("#line2 [data-op=learnSource]")
+    capture(page,shots,"核实自动填录")
+    page.click("[data-op=studyFeedback][data-id$=correct]")
+    page.locator("#modal").wait_for(state="hidden")
+    page.wait_for_function("()=>!!document.querySelector('#line2 [data-op=learnSource]')")
+    assert case.learned()["stats"]["correct"]==1
+    page.click("nav [data-id=learning]")
+    page.click("[data-op=studyFilter][data-id=uses]")
+    page.select_option("#learnState","correct")
+    page.click("[data-op=studyReview]")
+    page.click("[data-op=studyFeedback][data-id$=wrong]")
+    page.locator("#modal").wait_for(state="hidden")
+    page.wait_for_function("()=>study.stats.wrong===1")
+    assert case.learned()["stats"]["wrong"]==1
+    page.click("[data-op=studyFilter][data-id=sound]")
+    page.select_option("#learnState","paused")
+    page.click("[data-op=studyDetail]")
+    page.click("[data-op=studyChange][data-id$=active]")
+    page.wait_for_function("()=>study.samples.find(s=>s.kind==='prelude').state==='active'")
+    page.click("[data-op=studyDetail]")
+    page.click("[data-op=studyEdit]")
+    assert not page.is_checked("#studyAuto")
+    page.select_option("#soundKind","interlude")
+    page.fill("#studyBasis","重新确认是插曲")
+    page.check("#studyAuto")
+    page.click("#accept")
+    page.locator("#modal").wait_for(state="hidden")
+    assert case.app.detail(uid)["rows"][1]["sound_kind"]=="prelude"
+    assert len(case.learned()["samples"])==3
+    page.select_option("#learnState","active")
+    page.click("[data-op=studyDetail]")
+    page.click("[data-op=studyChange][data-id$=withdrawn]")
+    page.click("#accept")
+    page.locator("#modal").wait_for(state="hidden")
+    page.select_option("#learnState","withdrawn")
+    assert page.locator(".learnRow").count()==2
+    page.click("[data-op=studyEnable]")
+    page.click("#accept")
+    page.locator("#modal").wait_for(state="hidden")
+    assert not case.learned()["enabled"]
+    page.click("[data-op=studyEnable]")
+    page.click("#accept")
+    page.locator("#modal").wait_for(state="hidden")
+    assert case.learned()["enabled"]
+    page.click("[data-op=studyFilter][data-id=all]")
+    capture(page,shots,"学习记录管理")
+
+
+def backup(page,case):
+    page.click("[data-op=studyBackup]")
+    with page.expect_download() as download:
+        page.click("#accept")
+    content = download.value.path().read_bytes()
+    assert json.loads(content)["format"]=="media-transcriber-learning/1"
+    with case.cat.edit() as db:
+        db.pop("learning")
+    page.evaluate("updated()")
+    for n in range(2):
+        page.click("[data-op=studyRestore]")
+        page.set_input_files("#studyFile",dict(name="backup.json",mimeType="application/json",buffer=content))
+        page.click("#accept")
+        page.wait_for_function("()=>document.querySelector('#modalTitle')?.textContent==='导入完成'")
+        assert ("跳过已有记录 6 条" if n else "补入 3 条样本") in page.inner_text("#modal")
+        page.keyboard.press("Escape")
+    data = case.learned()
+    assert len(data["terms"])==2 and data["stats"]["wrong"]==1
+    assert all(s["state"]!="active" and not s["auto"] for s in data["samples"])
+
+
 def verify(pw, args):
     c = LearningFixture()
     try:
@@ -150,6 +240,8 @@ def verify(pw, args):
                     collect(page,c,args.screens,original)
                     compare(page,c,args.screens)
                     vocabulary(page,c,args.screens)
+                    reuse(page,c,args.screens)
+                    backup(page,c)
                     assert not errors, errors
             finally:
                 http.shutdown()

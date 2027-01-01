@@ -30,7 +30,7 @@ function bindStudy(row){
     $('#basis').required=!event
     $('#basis').placeholder=event?'可选，默认记录回听确认的声音类型':'例如，回听确认人名'
     $('#learnOptions').hidden=!$('#learnSample').checked
-    $('#learnAuto').disabled=!$('#learnSample').checked||kind==='silence'
+    $('#learnAuto').disabled=!$('#learnSample').checked||kind==='silence'||row.end-row.start<.9999
     if($('#learnAuto').disabled)$('#learnAuto').checked=false
     if($('#learnSample').checked)$('#accept').textContent='保存并收录'
     else $('#accept').textContent=event?'确认无对白':detail.audit&&!detail.audit.reviewed.includes(row.line)?'确认本段':'另存校对版'
@@ -86,13 +86,17 @@ function studyRow(s){
 }
 function studyRows(){
   const q=$('#learnFind').value.trim()
-  const terms=ui.kind==='terms'
-  const rows=terms?study.terms.filter(t=>!q||includes([termScope(t),t.before,t.after].join(' '),q)):
+  const terms=ui.kind==='terms',used=ui.kind==='uses',state=$('#learnState').value
+  const entries=used?study.uses.filter(u=>!q||includes([itemName(u.episode),itemName(sampleAt(u.sample).episode),sampleAt(u.sample).text].join(' '),q)):
+    terms?study.terms.filter(t=>!q||includes([termScope(t),t.before,t.after].join(' '),q)):
     study.samples.filter(s=>(ui.kind==='all'||(ui.kind==='sound')===nonSpeech(s.kind))
-    &&(!q||includes([itemName(s.episode),study.kinds[s.kind],s.who,s.text,s.before,s.basis].join(' '),q)))
+    &&(!q||includes([itemName(s.episode),study.kinds[s.kind],s.who,s.text,s.before,s.basis,termScope(s)].join(' '),q)))
+  const rows=entries.filter(e=>!state||state===(used?e.feedback||'unchecked':e.state))
   const count=rows.length
   const start=(ui.studyPage||0)*30
-  $('#learnList').innerHTML=count?rows.slice(start,start+30).map(terms?termRow:studyRow).join(''):
+  $('#learnList').innerHTML=count?rows.slice(start,start+30).map(used?usageRow:terms?termRow:studyRow).join(''):
+    state?empty('learning','没有符合条件的记录','可以切换状态或更换搜索词。',''):
+    used?empty('learning',q?'没有符合条件的填录':'还没有自动填录','本机单路转写复用已授权的相同原音后，可在这里核实结果。',''):
     terms?empty('learning',q?'没有匹配的词条':'还没有词条','可在逐字稿中记住常错词，或在这里手动添加。',btn('editTerm','添加词条','plus','pale')):
     empty('learning',q?'没有匹配的记录':'还没有收录样本',q?'换个关键词试试。':'在逐字稿点校对，回听并确认内容，勾选「保存为本地学习样本」。',btn('nav','去资料库','library','pale','library'))
   $('#learnPages').innerHTML=count>30?`<small>第 ${start+1}–${Math.min(start+30,count)} 条，共 ${count} 条</small><div class="actions">
@@ -102,14 +106,20 @@ function studyRows(){
 function drawStudy(){
   const voice=study.samples.filter(s=>!nonSpeech(s.kind)).length
   const groups={all:'全部样本 · '+study.samples.length,voice:'语音 · '+voice,sound:'非语音 · '+(study.samples.length-voice),terms:'人物与词汇 · '+study.terms.length}
-  page.innerHTML=heading('校对学习库','保存回听确认的原话和声音类型。只有授权的相同录音才能自动填录。',btn('refresh','刷新','','tiny'))+
+  groups.uses='填录记录 · '+study.uses.length
+  const states=ui.kind==='uses'?{unchecked:'尚未核实',correct:'已核正确',wrong:'有误'}:{active:'已启用',paused:'已暂停',withdrawn:'已撤回'}
+  page.innerHTML=heading('校对学习库','仅在本机保存。已授权的相同录音可自动填录，相似内容由你核实。',studySettings())+
+    (study.enabled?'':info('学习库已暂停。暂不自动填录，也不提供样本和词条建议。'))+
     `<div class="studyPanel panel">
+      ${studySummary()}
       <div class="learnTools">${tabs('studyFilter',groups,ui.kind)}
-      <div class="actions">${ui.kind==='terms'?btn('editTerm','添加词条','plus','tiny pale'):''}
-      <label class="search">${icon('search',16)}<input type="search" id="learnFind" placeholder="${ui.kind==='terms'?'搜索写法、人物或系列':'搜索节目、原话或类型'}" aria-label="搜索学习记录"></label></div></div>
+      <div class="actions learnSearch">
+      <label class="search">${icon('search',16)}<input type="search" id="learnFind" placeholder="${ui.kind==='terms'?'搜索写法、人物或系列':'搜索节目、原话或类型'}" aria-label="搜索学习记录"></label>
+      <select id="learnState" aria-label="记录状态">${option('','全部状态')}${choices(states,'')}</select>
+      ${ui.kind==='terms'?btn('editTerm','添加词条','plus','tiny pale'):''}</div></div>
       <div id="learnList"></div><div id="learnPages" class="between"></div></div>`
   ui.studyPage=0
-  $('#learnFind').oninput=()=>{ui.studyPage=0;studyRows()}
+  $('#learnFind').oninput=$('#learnState').onchange=()=>{ui.studyPage=0;studyRows()}
   studyRows()
 }
 renderers.learning=drawStudy
@@ -140,15 +150,22 @@ function sampleDetail(s){
     <small>${esc(s.series?seriesName(s.series):'整个资料库')} · ${esc(date(s.updated))}</small></div>
     <div class="actions">${linkBtn('studyOpen','打开原资料',s.id)}</div>`
 }
-handlers.studyDetail=id=>popup('样本记录',sampleDetail(sampleAt(id)))
+handlers.studyDetail=id=>{
+  const s=sampleAt(id)
+  const count=study.uses.filter(u=>u.sample===id).length
+  popup('样本记录',sampleDetail(s)+`<small>自动填录 ${count} 处 · 暂停或撤回后需重新授权</small>
+    <div class="actions">${s.state!=='withdrawn'?btn('studyEdit','修改与授权','edit','tiny pale',id):''}
+    ${stateButtons('samples',s)}</div>`)
+}
 handlers.learnSource=async line=>{
   const row=detail.rows.find(r=>r.line===+line)
   study=await api('learning')
   const s=sampleAt(row.learned)
   if(!s)return popup('学习库填录',info('原样本不在当前学习库，已保留稿件。'))
+  const u=study.uses.find(u=>u.sample===s.id&&u.episode===detail.id&&u.start===row.start&&u.end===row.end)
   $('#player')?.pause()
   popup('学习库填录',`<div class="actions">${btn('listen','回听本段','play','tiny',[detail.id,row.start,row.end].join(','))}
-    ${linkBtn('correct','校对本段',row.line)}</div>${sampleDetail(s)}`)
+    ${linkBtn('correct','校对本段',row.line)}</div>${feedbackActions(u)}<h3>来源样本</h3>${sampleDetail(s)}`)
 }
 handlers.studyListen=async id=>{
   handlers.studyDetail(id)

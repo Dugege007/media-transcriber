@@ -58,19 +58,19 @@ class LearningFixture(DeskFixture):
     def learned(self):
         return self.rpc("learning",{})
 
-    def second(self,raw=None,*,text="仍需回听",sid=None):
-        folder = self.library/"items"/("b"*24)
+    def second(self,raw=None,*,text="仍需回听",sid=None,ident="b"):
+        folder = self.library/"items"/(ident*24)
         full = noise(10,21)+(raw if raw is not None else self.raw[320000:817888])+noise(20.441,22)
         source = folder/"source"/"different.wav"
         core.save(source,full)
         core.save(folder/"media.json",dict(core.read(self.dir/"media.json"),file=source.name,
-                  sha256=core.fingerprint(source),title="第二期",bytes=len(full)))
+                  sha256=core.fingerprint(source),title="第二期" if ident=="b" else "第三期",bytes=len(full)))
         core.save(folder/"source.json",dict(id=folder.name,url="",site="Local",audio_index=0))
         audio(folder,full)
         row = dict(start=10,end=25.559,text=text)
         if sid:
             row["speaker_id"]=sid
-        tid = tracks.register(folder,[row],"fixture")["track"]
+        tid = tracks.register(folder,[row],"fixture")["track"] if text else None
         self.cat.attach(folder.name,tid)
         return dict(uid=folder.name,tid=tid,rev=self.cat.load()["rev"],line=1)
 
@@ -518,3 +518,94 @@ class Words(LearningFixture):
         with self.cat.edit() as db:
             db["learning"]["enabled"]=False
         self.assertFalse(self.app.detail(uid)["termHints"])
+
+
+class Control(LearningFixture):
+    def setUp(self):
+        super().setUp()
+        self.old = self.original()
+        self.saved = self.submit(auto=True)
+        self.sample = self.saved["sample"]
+        self.cat.switch(self.uid,self.old,self.cat.load()["rev"])
+        self.version = learning.fill_slot(self.cat,self.uid,self.old,self.cat.load()["rev"],
+                                          dict(line=2,start=10,end=25.559))
+        self.use = self.learned()["uses"][0]["id"]
+        self.command("learnTerm",before="声音",after="声因")
+
+    def command(self,op,**kwargs):
+        return self.rpc(op,dict(rev=self.cat.load()["rev"],**kwargs))
+
+    def change(self,kind="prelude",auto=False,**extra):
+        return self.command("learnRevise",sample=self.sample,kind=kind,after="",basis="重新回听",
+                            scope="library",auto=auto,**extra)
+
+    def test_feedback_counts_and_reversible_controls(self):
+        self.assertEqual(self.learned()["stats"],dict(total=1,correct=0,wrong=0,unchecked=1))
+        for value in ("correct","correct","wrong"):
+            self.command("learnFeedback",ident=self.use,value=value)
+            stats = self.learned()["stats"]
+            self.assertEqual((stats[value],stats["total"],stats["unchecked"]),(1,1,0))
+        self.assertFalse(learning.matches(self.cat,self.dir))
+        self.command("learnFeedback",ident=self.use,value="")
+        self.assertFalse(learning.matches(self.cat,self.dir))
+        self.assertEqual(self.learned()["stats"]["unchecked"],1)
+        for state in ("withdrawn","active"):
+            self.command("learnState",group="samples",ident=self.sample,state=state)
+            self.assertFalse(learning.matches(self.cat,self.dir))
+        current = self.learned()["samples"][0]
+        self.command("learnRevise",sample=self.sample,kind="prelude",after="",basis=current["basis"],
+                     scope="library",auto=True)
+        self.assertEqual(len(self.learned()["samples"]),1)
+        self.assertTrue(learning.matches(self.cat,self.dir))
+        self.command("learnEnable",enabled=False)
+        self.assertFalse(learning.matches(self.cat,self.dir))
+        self.command("learnEnable",enabled=True)
+        self.assertTrue(learning.matches(self.cat,self.dir))
+        self.assertEqual(self.app.detail(self.uid)["track"],self.version)
+
+    def test_backup_restores_paused_and_respects_feedback_and_prior_decisions(self):
+        self.command("learnFeedback",ident=self.use,value="correct")
+        new = self.change(kind="outro",auto=True)["sample"]
+        self.assertNotEqual(new,self.sample)
+        self.assertEqual(learning.matches(self.cat,self.dir)[0]["kind"],"outro")
+        self.assertEqual(self.app.detail(self.uid)["rows"][1]["sound_kind"],"prelude")
+        archive = self.rpc("learnExport",{})
+        self.assertNotIn("auto",archive["records"]["samples"][0])
+        self.assertNotIn(str(self.dir),json.dumps(archive,ensure_ascii=False))
+        before = self.cat.load()
+        self.assertEqual(self.command("learnImport",archive=archive)["skipped"],4)
+        self.assertEqual(before,self.cat.load())
+        self.command("learnState",group="samples",ident=new,state="withdrawn")
+        self.command("learnImport",archive=archive)
+        self.assertEqual(self.cat.load()["learning"]["samples"][new]["state"],"withdrawn")
+        with self.cat.edit() as db:
+            db.pop("learning")
+        result = self.command("learnImport",archive=archive)
+        self.assertEqual(result,dict(terms=1,samples=2,uses=1,skipped=0))
+        self.assertEqual(self.learned()["stats"]["correct"],1)
+        self.assertFalse(learning.matches(self.cat,self.dir))
+        self.assertTrue(all(not s["auto"] and s["state"]!="active" for s in self.learned()["samples"]))
+        self.assertEqual(self.learned()["terms"][0]["state"],"paused")
+        self.assertEqual(self.app.detail(self.uid)["track"],self.version)
+
+    def test_invalid_archive_cannot_inject_audio_paths_or_permission_or_fake_feedback(self):
+        before = self.cat.load()
+        for field,value in (("auto",True),("episode","../bad"),("track","0"*16),("text","伪造"),
+                            ("kind","song"),("line",True),("previous",self.sample),("basis","<x>")):
+            archive = self.rpc("learnExport",{})
+            archive["records"]["samples"][0][field]=value
+            archive["checksum"]=core.digest(core.encoded(archive["records"]))
+            with self.assertRaises(core.Problem):
+                self.command("learnImport",archive=archive)
+        for group,key,value in (("uses","feedback","fake"),("terms","person","x"),("samples","clip",{})):
+            archive = self.rpc("learnExport",{})
+            archive["records"][group][0][key]=value
+            archive["checksum"]=core.digest(core.encoded(archive["records"]))
+            with self.assertRaises(core.Problem):
+                self.command("learnImport",archive=archive)
+        self.assertEqual(self.cat.load(),before)
+        archive = self.rpc("learnExport",{})
+        audio(self.dir,noise(46,4))
+        with self.assertRaises(core.Problem):
+            self.command("learnImport",archive=archive)
+        self.assertEqual(self.cat.load(),before)

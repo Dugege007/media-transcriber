@@ -24,6 +24,7 @@ from .recorder import Recorder
 STATIC = Path(__file__).with_name("static")
 FILES = {"": "index.html", "ui.css": "ui.css", "app.js": "app.js", "logo.svg": "logo.svg",
          "learning.js":"learning.js", "learn-terms.js":"learn-terms.js",
+         "learn-control.js":"learn-control.js",
          "recorder.js": "recorder.js", "recorder.css": "recorder.css",
          "smart-recording.js": "smart-recording.js",
          "record-review.js": "record-review.js",

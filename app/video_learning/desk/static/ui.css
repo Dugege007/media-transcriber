@@ -1,12 +1,27 @@
 *{box-sizing:border-box}
 .learnTools,.learnRow{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:18px 22px;border-bottom:1px solid var(--line)}
 .learnTools .search{max-width:100%;width:260px}
-.learnTools .tabs{max-width:100%;overflow:auto}
+.learnTools .tabs{max-width:100%;overflow:visible;flex-wrap:wrap;gap:6px 20px}
+.learnTools .tabs button{padding:7px 0}
+.learnSearch select{width:auto;max-width:100%;min-height:40px}
+.studyPanel{margin-top:16px}
+.studySummary{display:grid;grid-template-columns:repeat(4,1fr);border-bottom:1px solid var(--line);padding:18px 0}
+.studySummary div{padding:0 22px;border-right:1px solid var(--line)}
+.studySummary div:last-child{border:none}
+.studySummary strong{font-size:24px;display:block;margin-top:4px;font-variant-numeric:tabular-nums}
+.studySummary div:first-child strong{color:var(--accent)}
 .learnBody{flex:1 1 320px;min-width:0}
 .learnBody h3{margin:7px 0 3px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .learnRow:last-child{border-bottom:none}
 #learnPages:not(:empty){padding:14px 22px}
-@media(max-width:600px){.learnTools,.learnRow{padding:14px 15px;gap:12px}.learnTools .search{width:100%}}
+@media(max-width:600px){
+  .learnTools,.learnRow{padding:14px 15px;gap:12px}
+  .learnTools .search,.learnSearch{width:100%}
+  .studySummary div{padding:0 5px;text-align:center}
+  .studySummary small{font-size:12px}
+  .studySummary strong{font-size:20px}
+  .learnTools .tabs{gap:2px 14px}
+}
 :root{--ink:#172e30;--muted:#5d7173;--line:#dfe6e5;--accent:#10695f;--hover:#09534d;--soft:#e2f2eb;--paper:#fff;--ground:#f7f9f8;--warm:#975315;--side:225px}
 body{margin:0;font:14px/1.65 "Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;color:var(--ink);background:var(--ground);-webkit-font-smoothing:antialiased}
 button,input,textarea,select{font:inherit;color:inherit}

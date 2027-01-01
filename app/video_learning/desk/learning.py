@@ -40,6 +40,8 @@ def prepare(db, ep, folder, base, tid, line, kind, after, basis, auto, scope):
         clip = learn_audio.capture(folder, row)
     except (OSError, ValueError, KeyError) as exc:
         raise Problem("无法核对本段音轨，未保存。可取消收录，只保存校对。"+str(exc if isinstance(exc,Problem) else "")) from None
+    require(not auto or (kind!="silence" and clip["right"]-clip["left"]>=clip["rate"]),
+            "静音和不足 1 秒的样本仅供参考，请取消自动复用")
     stamp = now()
     return dict(id=key(),episode=folder.name,source=tid,line=line,start=row["start"],end=row["end"],
                 before=row["text"],engine=base["engine"],kind=kind,text=after,basis=basis,clip=clip,
@@ -82,7 +84,12 @@ def listing(catalog):
     db = catalog.load()
     data = library(db)
     samples = [{k:v for k,v in item.items() if k!="clip"} for item in data["samples"].values()]
+    uses = sorted(data["uses"].values(),key=lambda u:u["when"],reverse=True)
+    correct = sum(u["feedback"]=="correct" for u in uses)
+    wrong = sum(u["feedback"]=="wrong" for u in uses)
     return dict(rev=db["rev"],enabled=data["enabled"],kinds=sounds.KINDS,
+                uses=uses,stats=dict(total=len(uses),correct=correct,wrong=wrong,
+                                    unchecked=len(uses)-correct-wrong),
                 terms=sorted(data["terms"].values(),key=lambda x:x["updated"],reverse=True),
                 samples=sorted(samples,key=lambda x:x["updated"],reverse=True))
 
@@ -101,6 +108,52 @@ def change(catalog,rev,group,ident,state):
             require(not any(t["id"]!=ident and t["state"]=="active" and all(t[k]==v for k,v in fields.items())
                             for t in library(db)["terms"].values()),"已有相同词条生效")
         item.update(state=state,updated=now())
+    return dict(saved=True)
+
+
+def enable(catalog,rev,enabled):
+    require(type(rev) is int and type(enabled) is bool, "请核对学习库开关")
+    with catalog.edit(rev) as db:
+        library(db,True)["enabled"]=enabled
+    return dict(enabled=enabled)
+
+
+def revise(catalog,rev,sample,kind,after,basis,scope,auto=False):
+    require(type(rev) is int and type(auto) is bool and isinstance(sample,str), "请核对样本与复用许可")
+    value = content(kind,after)
+    basis = speakers.note(basis)
+    with catalog.edit(rev) as db:
+        samples = library(db)["samples"]
+        item = samples.get(sample)
+        require(item and item["state"]!="withdrawn", "请先恢复样本")
+        series = scope_for(db,db["episodes"].get(item["episode"],{}),scope)
+        if auto:
+            require(item["state"]=="active","请先启用样本再授权")
+            ref = item["clip"]
+            require(kind!="silence" and ref["right"]-ref["left"]>=ref["rate"],
+                    "静音和不足 1 秒的样本仅供参考")
+            learn_audio.reference(catalog.home,item)
+        stamp = now()
+        if (kind,value,basis)!=(item["kind"],item["text"],item["basis"]):
+            # Keep the specific decision used in historical transcripts addressable.
+            new = dict(item,id=key(),previous=sample,text=value,kind=kind,basis=basis,created=stamp)
+            item.update(state="withdrawn",auto=False,updated=stamp)
+            item = samples[new["id"]] = new
+        item.update(auto=auto,series=series,updated=stamp)
+    return dict(sample=item["id"])
+
+
+def feedback(catalog,rev,ident,value):
+    require(type(rev) is int and type(ident) is str and value in ("correct","wrong",""),"请核对反馈内容")
+    with catalog.edit(rev) as db:
+        data = library(db)
+        use = data["uses"].get(ident)
+        require(use,"找不到填录记录，请刷新")
+        use.update(feedback=value,checked=now())
+        if value=="wrong":
+            sample = data["samples"][use["sample"]]
+            if sample["state"]=="active":
+                sample.update(state="paused",auto=False,updated=now())
     return dict(saved=True)
 
 

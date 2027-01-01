@@ -8,7 +8,8 @@ from ..core import Problem, child, digest, encoded, fingerprint, immutable, lock
 from .catalog import Catalog, series_of
 from .components import Components
 from .online import Online
-from . import assessment, grouping, learn_hints, learn_terms, learning, partial, reconcile, resume, review, timing, updates
+from . import assessment, grouping, learn_backup, learn_hints, learn_terms, learning
+from . import partial, reconcile, resume, review, timing, updates
 from .tasks import Tasks
 
 
@@ -380,6 +381,11 @@ class Workspace:
                    "learnHints": lambda **kw: learn_hints.hints(c,**kw),
                    "learnTerm": lambda **kw: learn_terms.save(c,**kw),
                    "learnState": lambda **kw: learning.change(c,**kw),
+                   "learnEnable": lambda **kw: learning.enable(c,**kw),
+                   "learnRevise": lambda **kw: learning.revise(c,**kw),
+                   "learnFeedback": lambda **kw: learning.feedback(c,**kw),
+                   "learnExport": lambda: learn_backup.export(c),
+                   "learnImport": lambda **kw: learn_backup.restore(c,**kw),
                    "previewMerge":lambda **kw:grouping.preview_merge(c,**kw),
                    "briefSpeech":lambda uid,version:grouping.brief_speech(self.home,uid,version),
                    "mergeGroups":lambda **kw:grouping.commit_merge(c,**kw),
