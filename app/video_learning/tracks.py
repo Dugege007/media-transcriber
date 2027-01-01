@@ -255,7 +255,7 @@ def transcribe(folder, language="auto", model=None, *, window=None, diarization=
     cache.mkdir(parents=True,exist_ok=True)
     rate, endpoints = plan.rate, plan.offsets
     total = len(endpoints)-1
-    rows,clipped,failed = [],[],[]
+    rows,clipped,failed,deferred = [],[],[],[]
     reused = repaired = verified = 0
     covered = 0
     with ExitStack() as stack, wave.open(str(child(folder,"audio.wav")),"rb") as wav:
@@ -310,16 +310,19 @@ def transcribe(folder, language="auto", model=None, *, window=None, diarization=
             if issue is not None:
                 if hasattr(meter,"issue"):
                     meter.issue(index,offset,issue)
-                adjacent = plan.load(stop,plan.key) if index<total else []
+                adjacent = plan.neighbor(stop)
+                reason = "文字超出语音范围或时间无效" if segment else "字幕格式或内容无效"
                 segment = fragments.repair(wav,plan,start,stop,segment,repair_key,infer,
                                             rows if not slices else [],adjacent)
                 if segment is None:
-                    failed.append((index,offset))
+                    failed.append((index,offset,reason))
                     continue
                 repaired += 1
                 cached = False
                 if hasattr(meter,"issue"):
                     meter.issue(index,offset,issue,True)
+            if repair_key and index<total and plan.neighbor(stop) is None:
+                deferred.append((index,start,stop,cached))
             if slices:
                 rows.append(" ".join(item["text"] for item in segment))
             else:
@@ -334,9 +337,15 @@ def transcribe(folder, language="auto", model=None, *, window=None, diarization=
             if meter:
                 following = endpoints[min(index+1,total)]-stop
                 meter(verified,covered/rate,(covered+following)/rate,cached)
+    for i,start,stop,cached in deferred:
+        if plan.inspect(start,stop)[1] is not None:
+            failed.append((i,start/rate,"修复结果与后一段接缝重复"))
+            verified -= 1
+            covered -= stop-start
+            if hasattr(meter,"invalidate"):
+                meter.invalidate(i,start/rate,verified,covered/rate,cached)
     if failed:
-        i,at = failed[0]
-        reason = "字幕格式或内容无效" if not plan.inspect(*endpoints[i-1:i+1])[0] else "文字超出语音范围或时间无效"
+        i,at,reason = min(failed)
         raise Problem(f"{stamp(at)} 第 {i} 段的{reason}，"
                       f"共 {len(failed)} 段待核，已保留其余 {verified} 段。请回听或查看恢复计划")
     if slices:

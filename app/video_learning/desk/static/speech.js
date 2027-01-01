@@ -262,9 +262,22 @@ handlers.recovery=async task=>{
     ${issues.length?'<audio controls id="joinAudio" hidden></audio>':''}
     ${info('沿用原切点，仅处理未通过的部分。只在本机运行，不发送音频。文字会另存，之后可重新分人。',true)}
     ${issues.length&&p.reusable&&!p.missing?linkBtn('recoveryDraft','另存带待核标记的草稿',[task,p.signature,issues.length].join(',')):''}
-    ${linkBtn('ordinary','另开普通转写（按新切点核验整期）',p.uid)}`,
+    ${p.ordinary?linkBtn('resumeOrdinary','另开普通转写，查看重算范围',
+        [task,p.ordinary.signature,p.ordinary.parts,p.ordinary.reusable].join(',')):
+        p.ordinaryError?info(p.ordinaryError):linkBtn('ordinary','打开本机处理，另选转写方式',p.uid)}`,
     p.reusable===p.parts?'用现有结果生成稿件':'继续未完成部分',async()=>{
       await api('resume',{task,signature:p.signature})
+      await queued()
+    })
+}
+handlers.resumeOrdinary=value=>{
+  const [task,signature,parts,reusable]=value.split(',')
+  popup('普通转写的重算范围',`<div class="paper stack tight">
+    <strong>整期 ${Number(parts)} 段 · 可复用 ${Number(reusable)} 段</strong>
+    <div>预计需处理 ${Number(parts)-Number(reusable)} 段</div></div>
+    ${info('保持原本机模型与语言，改按每 10 分钟切分。原停顿分片仍保留，不能直接用于新切点。稿件另存。')}`,
+    '按新切点处理',async()=>{
+      await api('resumeOrdinary',{task,signature})
       await queued()
     })
 }

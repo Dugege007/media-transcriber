@@ -353,6 +353,65 @@ class Speech(DeskFixture):
                 self.client.execute(self.dir,None,other["ticket"],lambda *_:None,True)
             remote.assert_not_called()
 
+    def test_local_plus_two_providers_resume_only_unconfirmed_fragments(self):
+        self.enterContext(patch.object(core,"tool",return_value=str(self.source)))
+        self.enterContext(patch.object(tracks,"tool",return_value=str(self.source)))
+        self.enterContext(patch.object(self.app.components,"models",return_value={"small":str(self.source)}))
+        options=[dict(id="local-small",revision="small"),self.account("doubao"),self.account("bailian")]
+        barrier=threading.Barrier(3,timeout=8)
+        hits={"local":0,"doubao":0,"bailian":0}
+        def invoke(key):
+            hits[key]+=1
+            if hits[key]==1:
+                barrier.wait()
+        def cloud(data,cfg):
+            provider=cfg["provider"]
+            invoke(provider)
+            if provider=="bailian":
+                raise TimeoutError("fixture")
+            return "已返回"
+        def local(args,*,cwd,**kwargs):
+            invoke("local")
+            core.save(cwd/(args[args.index("-of")+1]+".srt"),b"1\n00:00.000 --> 00:02.000\nword\n")
+        with patch.object(online,"transcribe",side_effect=cloud),patch.object(tracks,"run",side_effect=local):
+            failed=self.send(options)
+        self.assertEqual(failed["state"],"failed",failed)
+        self.assertEqual(hits,{"local":2,"doubao":2,"bailian":1})
+        self.assertFalse(self.app.detail(self.uid)["track"])
+        self.assertEqual([r["state"] for r in failed["lanes"]],["done","done","failed"])
+        self.assertTrue(all(r["elapsed"]>=0 for r in failed["lanes"]))
+        plan=self.app.recovery(failed["id"])
+        self.assertEqual([c["done"] for c in plan["lanes"]],[2,2,0])
+        self.assertEqual((plan["requests"],plan["lanes"][2]["pendingParts"]),(2,[1]))
+        with patch.object(tracks,"run",side_effect=AssertionError) as rerun,patch.object(
+                online,"transcribe",return_value="已返回") as remote:
+            self.app.send(self.uid,plan["ticket"],acknowledge=True,parentTask=failed["id"])
+            self.app.tasks.queue.join()
+            completed=self.app.tasks.list()[0]
+            self.assertEqual(completed["state"],"done",completed)
+            self.assertEqual([r["calls"] for r in completed["lanes"]],[0,0,2])
+            self.assertEqual([r["reused"] for r in completed["lanes"]],[2,2,0])
+            rerun.assert_not_called()
+            self.assertEqual([c.args[1]["provider"] for c in remote.call_args_list],["bailian","bailian"])
+
+    def test_missing_or_ambiguous_billing_marker_never_sends_without_review(self):
+        cfg=self.account("doubao")
+        plan=self.client.plan(self.dir,choices=[cfg])
+        marker=self.dir/"remote-asr"/plan["lanes"][0]["job"]/"0.pending"
+        with patch.object(online,"transcribe") as remote:
+            with patch.object(online,"save",side_effect=PermissionError("read only")):
+                failed=self.send([cfg])
+                self.assertEqual(failed["state"],"failed")
+                self.assertEqual(failed["lanes"][0]["calls"],0)
+            core.save(marker,b"corrupt")
+            with self.assertRaisesRegex(core.Problem,"计费标记"):
+                self.client.plan(self.dir,choices=[cfg])
+            core.save(marker,dict(declined=True,request="unknown"))
+            self.assertTrue(self.client.plan(self.dir,choices=[cfg])["pending"])
+            with self.assertRaisesRegex(core.Problem,"已变更"):
+                self.client.execute(self.dir,None,plan["ticket"],lambda *_:None,True)
+            remote.assert_not_called()
+
     def test_recovery_never_switches_a_service_or_sends_on_an_expired_ticket(self):
         choices=[self.account("doubao"),self.account("bailian")]
         with patch.object(online,"transcribe",side_effect=TimeoutError):

@@ -53,21 +53,32 @@ def preview(app, job):
     require(model,"原模型不可用，请先在本机组件中核对")
     source=fragments.inputs(folder,Path(model),core.tool("whisper-cli"))
     plan,lang,version=locate(folder,lane,source)
-    return dict(plan.preview(),kind="local",uid=uid,language=lang,version=version,model=lane["model"])
+    result=dict(plan.preview(),kind="local",uid=uid,language=lang,version=version,model=lane["model"])
+    if version:
+        try:
+            alt=fragments.plan(folder,source,lang).preview()
+            result["ordinary"]={k:alt[k] for k in ("parts","reusable","signature")}
+        except (ValueError, OSError):
+            result["ordinaryError"]="普通转写的旧分片无法核验，仍可按原切点续转"
+    return result
 
 
-def start(app, task, signature, *, draft=False):
+def start(app, task, signature, *, draft=False, ordinary=False):
     job=previous(app.tasks,task)
     uid=job["episode"]
     require(isinstance(signature,str) and len(signature)==64,"请先查看恢复计划")
     folder=jobs.directory(app.home,uid)
-    request=digest(encoded(["draft" if draft else "resume",task,signature]))
+    mode="draft" if draft else "ordinary" if ordinary else "resume"
+    request=digest(encoded([mode,task,signature]))
 
     def work(update):
         with lock(app.components.path), lock(folder):
             update("正在复核原任务与缓存")
             with timing.stage(update,"validate"):
                 p=preview(app,job)
+                if ordinary:
+                    require(p.get("ordinary"),"请先检查普通转写的切点和缓存")
+                    p.update(p["ordinary"],version=None)
                 require(p["signature"]==signature,"恢复计划有变化，请重新核验缓存")
                 if not draft:
                     app.components.ensure("whisper",p["model"])
@@ -90,5 +101,5 @@ def start(app, task, signature, *, draft=False):
                   else "已保存文字，可沿用当前文字重新分人")
         return f"复用 {result['reused_chunks']} 段，修复 {result['repaired_chunks']} 段。{suffix}"
 
-    title = ("另存待核草稿 · " if draft else "续转 · ")+app.catalog.detail(uid)["title"]
+    title = ("另存待核草稿 · " if draft else "普通转写 · " if ordinary else "续转 · ")+app.catalog.detail(uid)["title"]
     return app.tasks.submit(title,work,uid,request=request,parent=task,live_only=not draft)

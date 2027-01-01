@@ -64,8 +64,11 @@ def marker_state(directory, index):
         return "done"
     marker = child(directory, f"{index}.pending")
     if marker.exists():
-        saved = read(marker)
-        if saved.get("declined") is not True:
+        try:
+            saved = read(marker)
+        except (ValueError,OSError):
+            raise Problem("此前请求的计费标记无法核验，未重发。请核对本机记录和账单") from None
+        if not (isinstance(saved,dict) and set(saved)=={"declined"} and saved["declined"] is True):
             return "pending-"+digest(encoded(saved))
     return "new"
 

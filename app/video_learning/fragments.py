@@ -72,29 +72,60 @@ class Plan:
         except (KeyError,TypeError,ValueError):
             raise Problem(INVALID) from None
 
-    def inspect(self, start, stop):
+    def neighbor(self, stop):
+        if stop>=self.offsets[-1]:
+            return []
+        right = self.offsets[self.offsets.index(stop)+1]
+        rows,issue,_ = self.inspect(stop,right,check_next=False)
+        return rows if issue is None else []
+
+    def inspect(self, start, stop, *, check_next=True):
         rows = self.load(start,self.key)
         if rows is None:
             try:
                 require(self.load(start,self.broken_key(start)) is None,INVALID)
             except InvalidOutput as exc:
                 key = digest(encoded([REPAIR,self.key,start,stop,exc.reason,digest(exc.data)]))
-                return self.check_repair(start,stop,[],0.,key)
+                return self.check_repair(start,stop,[],0.,key,check_next)
             return None, None, None
         if self.method=="joint":
             return rows,None,None  # only text is used on the common timeline
+        if not rows and self.silent(start,stop):
+            return rows,None,None
         span = (stop-start)/self.rate
         issue = timing_error(rows,span)
         if issue is None:
             return rows,None,None
         key = digest(encoded([REPAIR,self.key,start,stop,digest(encoded(rows))]))
-        return self.check_repair(start,stop,rows,issue,key)
+        return self.check_repair(start,stop,rows,issue,key,check_next)
 
-    def check_repair(self, start, stop, rows, issue, key):
+    def silent(self,start,stop):
+        """Allow an empty checkpoint only for provably silent PCM on the native timeline."""
+        with wave.open(str(child(self.folder,"audio.wav")),"rb") as audio:
+            if audio.getsampwidth()!=2 or stop>audio.getnframes():
+                return False
+            audio.setpos(start)
+            for at in range(start,stop,self.rate*10):
+                samples=audio.readframes(min(stop-at,self.rate*10))
+                if not samples or samples.count(0)!=len(samples):
+                    return False
+        return True
+
+    def check_repair(self, start, stop, rows, issue, key, check_next):
         repaired = self.load(start,key)
         if repaired is not None:
             require(_covers(repaired,rows,(stop-start)/self.rate),INVALID)
-            return repaired,None,key
+            following = self.neighbor(stop) if check_next else None
+            if not following or not _same_edge(repaired,following):
+                return repaired,None,key
+            # The right neighbor may have been missing when we first repaired this
+            # part. Keep the first repair as evidence, and bind retries to that edge.
+            key = digest(encoded([key,"right",digest(encoded(following))]))
+            alternate = self.load(start,key)
+            if alternate is not None:
+                require(_covers(alternate,rows,(stop-start)/self.rate) and
+                        not _same_edge(alternate,following),INVALID)
+                return alternate,None,key
         return rows,issue,key
 
     def preview(self):

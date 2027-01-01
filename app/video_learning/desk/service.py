@@ -387,6 +387,7 @@ class Workspace:
                    "attempts": self.tasks.attempts, "retryLogs": self.tasks.retry_logs,
                    "diagnosis": self.tasks.diagnosis, "recovery":self.recovery,
                    "resume":lambda task,signature:resume.start(self,task,signature),
+                   "resumeOrdinary":lambda task,signature:resume.start(self,task,signature,ordinary=True),
                    "recoveryDraft":lambda task,signature:resume.start(self,task,signature,draft=True)}
         require(action in methods and isinstance(data,dict), "请求无效")
         return methods[action](**data)

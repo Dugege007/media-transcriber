@@ -146,6 +146,12 @@ class Meter:
                 self.row.update(problemPart=first,problemAt=begin,overrun=extra,
                                 code="timestamp" if extra else "invalid_result")
 
+    def invalidate(self, part, at, verified, covered, cached):
+        with self.owner.mutex:
+            self.row["reused"] -= int(cached)
+            self.issue(part,at,0)
+            self(verified,covered,covered)
+
     def __exit__(self, kind, exc, trace):
         with self.owner.mutex:
             state = "done" if kind is None else "cancelled" if self.task["state"] == "stopping" else "failed"

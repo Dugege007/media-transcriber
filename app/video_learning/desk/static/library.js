@@ -261,7 +261,7 @@ renderers.queue=()=>{
       ${t.logIssue?`<div class="alert">日志未完整保存，请检查磁盘与权限。${linkBtn('retryLogs','重试补记')}</div>`:''}
       ${t.archiveDue&&t===tasks[0]?info('诊断日志已达到 5 卷，请按需归档。',true):''}
       ${t.lanes?.length?progressLanes(t):t.state==='running'?'<div class="bars"></div>':''}
-      <div class="between"><p class="muted wrap">${esc(t.message.replace(/分出 (\d+) 人/g,'得到 $1 个声音分组，人数待核'))}</p>
+      <div class="between"><p class="muted wrap">${esc((t.message||'').replace(/分出 (\d+) 人/g,'得到 $1 个声音分组，人数待核'))}</p>
       <div class="actions">${['queued','running'].includes(t.state)?btn('cancel','停止','stop','tiny',t.id):''}
       ${canRecover(t)?btn('recovery','查看恢复计划','queue','tiny',t.id):''}
       ${t.episode?btn('open','打开资料','right','tiny pale',t.episode):!active(t)?btn('settings','查看配置','settings','tiny','local'):''}</div></div>

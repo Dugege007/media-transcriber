@@ -44,6 +44,15 @@ def controls(page, shots):
         rows.nth(2).click()
         assert "第 3 路" in page.locator("#modal").inner_text()
         page.keyboard.press("Escape")
+        page.locator("[data-op=recovery]").first.click()
+        page.locator("#modal [data-op=resumeOrdinary]").wait_for()
+        assert [e.inner_text() for e in page.locator("#modal .paper b").all()]==["117 段","1 段","4 段"]
+        assert page.locator('#modal').evaluate('e=>e.scrollWidth<=e.clientWidth+1')
+        if shots:
+            page.screenshot(path=shots/f"恢复计划-{size}.png",animations="disabled")
+        page.locator("#modal [data-op=resumeOrdinary]").click()
+        assert "预计需处理 9 段" in page.locator("#modal").inner_text()
+        page.keyboard.press("Escape")
 
 
 def grouping_controls(page,app,folder,shots):
@@ -178,7 +187,11 @@ def verify(pw, home, shots, browser=None):
                 page.set_default_timeout(8000)
                 page.on("pageerror",lambda err:errors.append(str(err)))
                 page.goto(f"http://{http.host}/#{http.token}")
-                controls(page,shots)
+                demo=dict(kind="local",model="small",language="auto",parts=122,reusable=117,missing=4,
+                          problems=[dict(part=118,begin=4639.188,end=4683.5015,overrun=1.6865)],
+                          uid=folder.name,signature="c"*64,ordinary=dict(parts=9,reusable=0,signature="d"*64))
+                with patch.object(app,"recovery",return_value=demo):
+                    controls(page,shots)
                 grouping_controls(page,app,folder,shots)
                 assert not errors,errors
         finally:

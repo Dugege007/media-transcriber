@@ -168,6 +168,29 @@ class LateOverrun(Sandbox):
         self.assertIsNone(fragments.timing_error([dict(start=2,end=6)],5))
         self.assertTrue(fragments._same_edge([{"text":"相同的语句。"}],[{"text":"相同的语句"}]))
 
+    def test_repair_is_checked_again_when_the_next_segment_becomes_available(self):
+        self.inferences,self.reject=[],False
+        def repeat(cmd,*,cwd,**kwargs):
+            self.fake(cmd,cwd=cwd,**kwargs)
+            n=len(self.inferences)
+            if n in (2,3):
+                srt=cwd/(cmd[cmd.index("-of")+1]+".srt")
+                core.save(srt,srt.read_bytes().replace(f"片段 {n}".encode(),"两段接缝的同一句话".encode()))
+        with patch.object(tracks,"run",side_effect=repeat):
+            with self.assertRaisesRegex(core.Problem,"接缝重复"):
+                self.transcribe()
+        p=self.plan().preview()
+        self.assertEqual((p["reusable"],p["problems"][0]["part"]),(121,118))
+        with patch.object(tracks,"run",side_effect=self.fake):
+            self.assertEqual(self.transcribe()["reused_chunks"],121)
+        self.assertEqual(self.plan().preview()["reusable"],122)
+
+    def test_silent_native_piece_is_not_hallucinated(self):
+        plan=self.plan()
+        a,b=plan.offsets[118:120]
+        plan.store(a,[])
+        self.assertEqual(plan.inspect(a,b),([],None,None))
+
     def workspace(self):
         self.enterContext(patch.dict(os.environ))
         app=service.Workspace(self.library,self.root/"settings",inherit=False)
@@ -211,6 +234,22 @@ class LateOverrun(Sandbox):
         self.assertEqual(finished["lanes"][0]["calls"],6)
         self.assertEqual(app.detail(self.folder.name)["track"],selected)
         self.assertEqual(len(app.detail(self.folder.name)["versions"]),2)
+
+    def test_ordinary_plan_recounts_new_cuts_and_binds_to_original_model(self):
+        app,job=self.workspace()
+        alt=app.recovery(job["id"])["ordinary"]
+        self.assertEqual((alt["parts"],alt["reusable"]),(9,0))
+        self.inferences,self.reject=[],False
+        with patch.object(tracks,"run",side_effect=self.fake):
+            app.rpc("resumeOrdinary",dict(task=job["id"],signature=alt["signature"]))
+            app.tasks.queue.join()
+        item=app.tasks.list()[0]
+        self.assertEqual(item["state"],"done",item)
+        self.assertEqual(len(self.inferences),9)
+        self.assertEqual(item["lanes"][0]["model"],"small")
+        self.assertIsNone(item["lanes"][0]["input"]["version"])
+        after=app.recovery(job["id"])
+        self.assertEqual((after["ordinary"]["reusable"],after["reusable"]),(9,117))
 
     def test_legacy_assignment_must_be_unique_and_current(self):
         app,job=self.workspace()
