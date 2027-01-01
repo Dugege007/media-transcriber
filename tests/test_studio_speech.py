@@ -296,3 +296,73 @@ class Speech(DeskFixture):
             client.set_tunnel.assert_called_once_with("api.openai.com",443)
             client.request.assert_not_called()
             self.assertNotIn("dummy-test-key",str(transport.mock_calls))
+
+    def test_resume_partial_success_and_charge_uncertainty(self):
+        healthy=self.account("doubao")
+        slow=self.account("bailian")
+        calls=[]
+        def timed(data,config):
+            calls.append(config["provider"])
+            if config["provider"]=="bailian":
+                raise TimeoutError("test")
+            return "片段"
+        with patch.object(online,"transcribe",side_effect=timed):
+            failure=self.send([healthy,slow])
+        self.assertEqual(failure["state"],"failed")
+        self.assertEqual([r["state"] for r in failure["lanes"]],["done","failed"])
+        self.assertEqual(failure["lanes"][1]["code"],"timeout")
+        self.assertTrue(failure["lanes"][1]["billingUnknown"])
+        self.assertEqual(calls.count("doubao"),2)
+        self.assertEqual(calls.count("bailian"),1)
+        preview=self.app.recovery(failure["id"])
+        self.assertEqual([c["requestParts"] for c in preview["lanes"]],[[],[1,2]])
+        self.assertEqual(preview["lanes"][1]["pendingParts"],[1])
+        with patch.object(online,"transcribe",return_value="成功") as remote:
+            self.app.send(self.uid,preview["ticket"],parentTask=failure["id"])
+            self.app.tasks.queue.join()
+            self.assertEqual(self.app.tasks.list()[0]["state"],"failed")
+            remote.assert_not_called()
+            safe=self.app.recovery(failure["id"])
+            self.app.send(self.uid,safe["ticket"],parentTask=failure["id"],acknowledge=True)
+            self.app.tasks.queue.join()
+            done=self.app.tasks.list()[0]
+            self.assertEqual(done["state"],"done",done)
+            self.assertEqual(done["parentTask"],failure["id"])
+            self.assertEqual(remote.call_count,2)
+            self.assertEqual([c["calls"] for c in done["lanes"]],[0,2])
+            self.assertEqual(done["lanes"][0]["reused"],2)
+
+    def test_combine_only_and_invalid_receipt_block(self):
+        choices=[self.account("doubao"),self.account("bailian")]
+        with patch.object(online,"transcribe",return_value="正常"),patch.object(
+                reconcile,"draft",side_effect=core.Problem("测试合成失败")):
+            failed=self.send(choices)
+        self.assertEqual(failed["state"],"failed")
+        self.assertEqual([r["state"] for r in failed["lanes"]],["done","done"])
+        plan=self.app.recovery(failed["id"])
+        self.assertEqual(plan["requests"],0)
+        with patch.object(online,"transcribe") as remote:
+            self.app.send(self.uid,plan["ticket"],parentTask=failed["id"])
+            self.app.tasks.queue.join()
+            self.assertEqual(self.app.tasks.list()[0]["state"],"done")
+            remote.assert_not_called()
+            other=self.app.recovery(failed["id"])
+            path=self.dir/"remote-asr"/plan["lanes"][1]["job"]/"1.json"
+            core.save(path,dict(core.read(path),text="篡改"))
+            with self.assertRaisesRegex(core.Problem,"回执损坏"):
+                self.client.execute(self.dir,None,other["ticket"],lambda *_:None,True)
+            remote.assert_not_called()
+
+    def test_recovery_never_switches_a_service_or_sends_on_an_expired_ticket(self):
+        choices=[self.account("doubao"),self.account("bailian")]
+        with patch.object(online,"transcribe",side_effect=TimeoutError):
+            failure=self.send(choices)
+        with patch.object(online,"transcribe") as remote:
+            plan=self.app.recovery(failure["id"])
+            with patch.object(online.time,"monotonic",return_value=10**15):
+                with self.assertRaisesRegex(core.Problem,"过期"):
+                    self.client.execute(self.dir,None,plan["ticket"],lambda *_:None,True)
+            self.client.change(choices[0]["id"],choices[0]["revision"],"remove")
+            with self.assertRaisesRegex(core.Problem,"原服务"):
+                self.app.recovery(failure["id"])
+            remote.assert_not_called()

@@ -1,9 +1,11 @@
 """Offline fixture for a late overrun. No source media, network, or real model needed."""
 import wave
+import os
 from unittest.mock import patch
 
 from support import Sandbox, core, tracks
-from video_learning import speakers, windows
+from video_learning import speakers, windows, fragments
+from video_learning.desk import service, resume
 
 
 def failed_job(elapsed=3416.285):
@@ -55,12 +57,192 @@ class LateOverrun(Sandbox):
                 dict(key=key,start=start,rows=rows,hash=core.digest(core.encoded(rows)))))
         self.bad = self.cache / f"{self.offsets[117]}.json"
 
-    def test_invalid_cached_end_does_not_publish_or_mutate(self):
+
+    def plan(self):
+        source=fragments.inputs(self.folder,self.model,self.exe)
+        return fragments.plan(self.folder,source,"auto",diarization=self.version)
+
+    def transcribe(self, **kwargs):
+        return tracks.transcribe(self.folder,"auto",self.model,diarization=self.version,**kwargs)
+
+    def fake(self,cmd,*,cwd,**kwargs):
+        with wave.open(str(cwd / cmd[cmd.index("-f")+1]),"rb") as clip:
+            span=clip.getnframes()/clip.getframerate()
+        self.inferences.append(span)
+        stamp=core.stamp(span + (3 if self.reject and span<60 else 0))
+        token=cmd[cmd.index("-of")+1]
+        data=f"1\n00:00.000 --> {stamp}\n片段 {len(self.inferences)}\n"
+        core.save(cwd/(token+".srt"),data.encode())
+
+    def test_preview_repair_and_second_resume_do_not_mutate_raw(self):
         old = self.bad.read_bytes()
-        with patch.object(tracks, "run") as engine:
-            for _ in range(2):
-                with self.assertRaisesRegex(core.Problem, "77:19.188.*超出语音"):
-                    tracks.transcribe(self.folder, "auto", self.model, diarization=self.version)
-            engine.assert_not_called()
-        self.assertEqual(self.bad.read_bytes(), old)
-        self.assertFalse((self.folder / "tracks").exists())
+        p=self.plan().preview()
+        self.assertEqual((p["reusable"],p["missing"],p["parts"]),(117,4,122))
+        self.assertEqual(p["problems"],[dict(part=118,begin=4639.188,end=4683.5015,overrun=1.6865)])
+        self.inferences,self.reject=[],False
+        with patch.object(tracks,"run",side_effect=self.fake):
+            result=self.transcribe(expected=p["signature"])
+            self.assertEqual((result["reused_chunks"],result["repaired_chunks"]),(117,1))
+            self.assertEqual(len(self.inferences),6)
+            self.assertAlmostEqual(sum(self.inferences[:2]),44.3135)
+            self.assertTrue(all(x>60 for x in self.inferences[2:]))
+            self.assertEqual(self.plan().preview()["reusable"],122)
+            rows=tracks.load(self.folder,result["track"])[1]["rows"]
+            self.assertEqual(rows[117]["start"],4639.188)
+            self.assertEqual(rows[118]["end"],rows[119]["start"])
+            with self.assertRaisesRegex(core.Problem,"计划有变化"):
+                self.transcribe(expected=p["signature"])
+            again=self.transcribe()
+            self.assertEqual(again["track"],result["track"])
+            self.assertEqual(again["reused_chunks"],122)
+            self.assertEqual(len(self.inferences),6)
+        self.assertEqual(self.bad.read_bytes(),old)
+
+    def test_bad_repair_preserves_remaining_work_with_no_false_success(self):
+        old = self.bad.read_bytes()
+        self.inferences,self.reject=[],True
+        with patch.object(tracks,"run",side_effect=self.fake):
+            with self.assertRaisesRegex(core.Problem,"77:19.188.*超出语音"):
+                self.transcribe()
+            self.assertEqual(len(self.inferences),7)
+            p=self.plan().preview()
+            self.assertEqual((p["reusable"],p["missing"],len(p["problems"])),(121,0,1))
+            self.assertFalse((self.folder / "tracks").exists())
+            self.reject=False
+            self.assertEqual(self.transcribe()["reused_chunks"],121)
+            self.assertEqual(len(self.inferences),9)
+        self.assertEqual(self.bad.read_bytes(),old)
+
+    def test_rejects_unsafe_inputs_and_modified_checkpoints(self):
+        source=fragments.inputs(self.folder,self.model,self.exe)
+        current=self.plan()
+        for lang,spec in (("zh",source),("auto",("a"*64,*source[1:])),("auto",("d","m","e",*source[3:]))):
+            self.assertEqual(fragments.plan(self.folder,spec,lang,diarization=self.version).preview()["reusable"],0)
+        self.assertNotEqual(fragments.plan(self.folder,source,"auto").key,current.key)
+        doc=core.read(self.bad)
+        for field in ("start","key","hash"):
+            core.save(self.bad,dict(doc,**{field:"altered"}))
+            with self.assertRaisesRegex(core.Problem,"校验未通过"):
+                current.preview()
+
+    def test_invalid_bytes_never_become_a_silent_legacy_checkpoint_or_completed_text(self):
+        self.inferences,self.reject=[],False
+        def bad_output(cmd, *, cwd, **kwargs):
+            self.fake(cmd,cwd=cwd,**kwargs)
+            if len(self.inferences) in (3,4,5):
+                core.save(cwd/(cmd[cmd.index("-of")+1]+".srt"),b"SRT\xfc")
+        with patch.object(tracks,"run",side_effect=bad_output):
+            with self.assertRaisesRegex(core.Problem,"第 119 段"):
+                self.transcribe()
+        plan=self.plan()
+        self.assertEqual([p["part"] for p in plan.preview()["problems"]],[119])
+        self.assertFalse(plan.path(plan.offsets[118],plan.key).exists())
+        data=plan.path(plan.offsets[118],plan.broken_key(plan.offsets[118]))
+        self.assertEqual(core.read(data)["sourceHash"],core.digest(b"SRT\xfc"))
+        core.save(data,dict(core.read(data),source="not valid"))
+        with self.assertRaisesRegex(core.Problem,"校验未通过"):
+            plan.preview()
+
+    def test_cancel_during_repair_can_resume_without_changing_original(self):
+        self.inferences,self.reject=[],False
+        old=self.bad.read_bytes()
+        def stop(note):
+            if self.inferences:
+                raise core.Problem("已停止")
+        token=core.progress.set(stop)
+        try:
+            with patch.object(tracks,"run",side_effect=self.fake):
+                with self.assertRaisesRegex(core.Problem,"已停止"):
+                    self.transcribe()
+        finally:
+            core.progress.reset(token)
+        self.assertEqual(len(self.inferences),1)
+        self.assertEqual(self.bad.read_bytes(),old)
+        self.assertEqual(self.plan().preview()["reusable"],117)
+        with patch.object(tracks,"run",side_effect=self.fake):
+            self.assertEqual(self.transcribe()["reused_chunks"],117)
+
+    def test_no_blanket_clipping_or_duplicate_at_a_recut(self):
+        for rows in ([(5,6)],[(1,6),(2,4)],[(4,7)],[(1,1)],[(2,4),(1,2)]):
+            self.assertIsNotNone(fragments.timing_error([dict(start=a,end=b) for a,b in rows],5))
+        self.assertIsNone(fragments.timing_error([dict(start=2,end=6)],5))
+        self.assertTrue(fragments._same_edge([{"text":"相同的语句。"}],[{"text":"相同的语句"}]))
+
+    def workspace(self):
+        self.enterContext(patch.dict(os.environ))
+        app=service.Workspace(self.library,self.root/"settings",inherit=False)
+        self.addCleanup(app.tasks.queue.join)
+        self.enterContext(patch.object(app.components,"ensure"))
+        self.enterContext(patch.object(app.components,"models",return_value={"small":str(self.model)}))
+        self.enterContext(patch.object(core,"tool",return_value=str(self.exe)))
+        job=failed_job()
+        dest=self.library/"items"/job["episode"]
+        dest.parent.mkdir(parents=True)
+        # Make a separate library fixture from the synthetic files.
+        import shutil
+        shutil.copytree(self.folder,dest)
+        self.folder=dest
+        core.save(dest/"source.json",dict(id=dest.name,site="Local",url="",audio_index=0))
+        (dest/"source").mkdir()
+        core.save(dest/"source"/"sample.wav",b"local")
+        core.save(dest/"media.json",dict(core.read(dest/"media.json"),title="离线测试",
+                  languages=["zh"],audio=0,video=None,file="sample.wav",bytes=5))
+        app.catalog.attach(dest.name)
+        app.tasks.history.append(job)
+        return app,job
+
+    def test_resume_from_old_job_keeps_selected_draft_and_uses_checked_plan(self):
+        app,job=self.workspace()
+        selected=app.import_text(self.folder.name,"1\n00:00.000 --> 00:01.000\n初稿\n")["track"]
+        plan=app.rpc("recovery",dict(task=job["id"]))
+        self.assertEqual((plan["kind"],plan["reusable"],plan["missing"]),("local",117,4))
+        self.assertEqual(plan["version"],self.version)
+        self.inferences,self.reject=[],False
+        with patch.object(tracks,"run",side_effect=self.fake):
+            args=dict(task=job["id"],signature=plan["signature"])
+            first=app.rpc("resume",args)
+            second=app.rpc("resume",args)
+            app.tasks.queue.join()
+        self.assertEqual(first["task"],second["task"])
+        finished=app.tasks.list()[0]
+        self.assertEqual(finished["state"],"done",finished)
+        self.assertEqual(finished["parentTask"],job["id"])
+        self.assertEqual(finished["lanes"][0]["reused"],117)
+        self.assertEqual(finished["lanes"][0]["calls"],6)
+        self.assertEqual(app.detail(self.folder.name)["track"],selected)
+        self.assertEqual(len(app.detail(self.folder.name)["versions"]),2)
+
+    def test_legacy_assignment_must_be_unique_and_current(self):
+        app,job=self.workspace()
+        source=fragments.inputs(self.folder,self.model,self.exe)
+        other=fragments.plan(self.folder,source,"zh",diarization=self.version)
+        other.store(0,[dict(start=0,end=2,text="合成")])
+        with self.assertRaisesRegex(core.Problem,"唯一匹配"):
+            app.recovery(job["id"])
+        job["lanes"][0]["input"]=dict(language="auto",key=self.plan().key,version=self.version)
+        self.assertEqual(app.recovery(job["id"])["language"],"auto")
+        core.save(self.model,b"new")
+        with self.assertRaisesRegex(core.Problem,"已变更"):
+            app.recovery(job["id"])
+
+    def test_explicit_incomplete_draft_can_be_heard_without_retry_or_overwriting(self):
+        app,job=self.workspace()
+        selected=app.import_text(self.folder.name,"1\n00:00.000 --> 00:01.000\n初稿\n")["track"]
+        self.inferences,self.reject=[],True
+        with patch.object(tracks,"run",side_effect=self.fake):
+            with self.assertRaisesRegex(core.Problem,"待核"):
+                self.transcribe()
+        before=app.recovery(job["id"])
+        self.assertEqual(before["reusable"],121)
+        with patch.object(tracks,"run",side_effect=AssertionError) as run:
+            app.rpc("recoveryDraft",dict(task=job["id"],signature=before["signature"]))
+            app.tasks.queue.join()
+            self.assertEqual(run.call_count,0)
+        self.assertEqual(app.tasks.list()[0]["state"],"done")
+        self.assertEqual(app.detail(self.folder.name)["track"],selected)
+        other,=[v for v in tracks.versions(self.folder) if v["track"]!=selected]
+        self.assertIn("待核",other["engine"])
+        r=tracks.load(self.folder,other["track"])[1]["rows"][117]
+        self.assertIn("第 118 段待核",r["text"])
+        self.assertEqual(r["start"],4639.188)
+        self.assertEqual(app.recovery(job["id"]),before)

@@ -8,7 +8,7 @@ from ..core import Problem, child, digest, encoded, fingerprint, immutable, lock
 from .catalog import Catalog, series_of
 from .components import Components
 from .online import Online
-from . import assessment, reconcile, review, timing, updates
+from . import assessment, reconcile, resume, review, timing, updates
 from .tasks import Tasks
 
 
@@ -248,9 +248,11 @@ class Workspace:
             return self.process(uid,options,update)
         return self.tasks.submit(detail["title"],process,uid)
 
-    def send(self, uid, ticket, version=None, acknowledge=False):
+    def send(self, uid, ticket, version=None, acknowledge=False, parentTask=None):
         folder = jobs.directory(self.home, uid)
         info = jobs.status(folder)
+        if parentTask:
+            require(resume.previous(self.tasks,parentTask)["episode"]==uid,"恢复任务和资料不匹配")
         self.preserve(uid)
 
         def invoke(update):
@@ -270,7 +272,14 @@ class Workspace:
             if result["engine"] == "joint-asr":
                 return "已合成为一份稿件，请打开资料，在全文审校中检查每段"
             return "转写完成，可在资料中回听"
-        return self.tasks.submit("转写 · "+info["title"],invoke,uid)
+        return self.tasks.submit("转写 · "+info["title"],invoke,uid,parent=parentTask,
+                                 request=digest(encoded(["send",ticket])) if parentTask else None)
+
+    def recovery(self, task):
+        job = resume.previous(self.tasks,task)
+        if job.get("plan",{}).get("kind")=="online":
+            return self.online.recovery(jobs.directory(self.home,job["episode"]),job["plan"])
+        return resume.preview(self,job)
 
     def install(self, groups, mode="auto", repair=False):
         def invoke(update):
@@ -367,6 +376,8 @@ class Workspace:
                    "export": lambda uid,tid,fmt:{"content":export(self.home,uid,tid,fmt)},
                    "tasks": self.tasks.list, "cancel": self.tasks.cancel,
                    "attempts": self.tasks.attempts, "retryLogs": self.tasks.retry_logs,
-                   "diagnosis": self.tasks.diagnosis}
+                   "diagnosis": self.tasks.diagnosis, "recovery":self.recovery,
+                   "resume":lambda task,signature:resume.start(self,task,signature),
+                   "recoveryDraft":lambda task,signature:resume.start(self,task,signature,draft=True)}
         require(action in methods and isinstance(data,dict), "请求无效")
         return methods[action](**data)

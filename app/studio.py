@@ -20,8 +20,8 @@ from video_learning.desk.tasks import LIVE, Tasks  # noqa: E402
 VERSION = read(SCRIPTS/"video_learning"/"desk"/"version.json")["version"]
 RPC = ("componentPlan","verifyComponents","install","selectModel","local","preview","tasks","cancel","updates",
        "plan","send","reviewPlan","sendReview","applyReview","autoCorrect","testProfile","changeProfile",
-       "link","links","position","attempts")
-CONFIRM = ("send","sendReview","changeProfile","install","applyReview","autoCorrect")
+       "link","links","position","attempts","recovery","resume","recoveryDraft")
+CONFIRM = ("send","sendReview","changeProfile","install","applyReview","autoCorrect","recoveryDraft")
 
 
 def connection_flags(p):

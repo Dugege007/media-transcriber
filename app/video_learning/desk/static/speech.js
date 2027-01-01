@@ -213,7 +213,85 @@ function attemptDetail(t){
     ${(t.stages||[]).map(s=>`<div class="between"><span>${esc(stageLabels[s.name]||s.name)}</span><span>${used(s)}</span></div>`).join('')}
     ${(t.lanes||[]).map(r=>laneDetail(r,t.lanes)).join('')}
     ${t.message?info(t.message,t.state==='done'):''}
+    ${canRecover(t)?linkBtn('recovery','查看恢复计划',t.id):''}
     ${t.logIssue?info('日志未完整保存，请检查资料库空间。'):''}</div>`
+}
+function canRecover(t){
+  return t.episode&&['failed','cancelled'].includes(t.state)&&
+    (t.plan?.kind==='online'||(t.lanes?.length===1&&t.lanes[0].provider==='local'))
+}
+function confirmServiceRecovery(plan,task){
+  const {uid,version,ticket}=plan
+  const allCached=plan.lanes.every(l=>l.done===l.parts)
+  popup('恢复多路转写',`<p>将沿用原服务和时间轴。已核验的分段直接复用。</p>
+    ${plan.lanes.map((c,i)=>`<div class="paper wrap stack tight">
+      <strong>第 ${i+1} 路 · ${esc(c.name)} · ${esc(c.model)}</strong>
+      <span>可复用 ${c.done} / ${c.parts} 段 · ${c.provider==='local'?'本机补算 '+(c.parts-c.done)+' 段':'还需 '+c.requests+' 次在线请求'}</span>
+      ${c.endpoint?`<small>${esc(c.endpoint)}</small>`:''}
+      ${c.requestParts?.length?`<details><summary>待请求段号</summary>${esc(c.requestParts.join('、'))}</details>`:''}
+      ${c.pendingParts.length?info('可能已经计费的段号 · '+c.pendingParts.join('、')):''}
+    </div>`).join('')}
+    ${plan.requests?info('将发送 '+plan.requests+' 次在线请求，每路可能分别计费。'):info(allCached?'回执已齐全，只需重新合成或保存。':'仅在本机补算和合成。',true)}
+    ${plan.pending?repeatWarning():''}`,plan.requests?'确认发送':'继续处理',async()=>{
+      await api('send',{uid,version,ticket,parentTask:task,acknowledge:checkAck(plan)})
+      await queued()
+    })
+}
+handlers.recovery=async task=>{
+  const t=tasks.find(row=>row.id===task)
+  if(!t)return
+  say('正在核验原设置与已保存的结果…')
+  let p
+  try{p=await api('recovery',{task})}
+  catch(error){
+    popup('暂时无法续转',info(error.message)+linkBtn('ordinary','打开资料，另选转写方式',t.episode))
+    return
+  }
+  if(p.kind==='online')return confirmServiceRecovery(p,task)
+  const issues=p.problems||[]
+  popup('恢复计划',`<h3 class="wrap">${esc(t.title)}</h3>
+    <small>本机 Whisper ${esc(p.model)} · ${p.language==='auto'?'自动检测语言':esc(p.language)} · 共 ${p.parts} 段</small>
+    <div class="paper stack tight"><div class="between">可复用 <b>${p.reusable} 段</b></div>
+      <div class="between">待修复 <b>${issues.length} 段</b></div>
+      <div class="between">未处理 <b>${p.missing} 段</b></div></div>
+    ${issues.map(x=>`<div class="between"><span>第 ${x.part} 段 · ${time(x.begin)}–${time(x.end)}${x.overrun?' · 越界 '+x.overrun.toFixed(2)+' 秒':' · 字幕待核'}</span>
+      <div>${linkBtn('listenJoin','回听本段',[p.uid,x.begin,x.end].join(','))}
+      ${linkBtn('listenJoin','回听接缝',[p.uid,Math.max(0,x.end-6),x.end+5].join(','))}</div></div>`).join('')}
+    ${issues.length?'<audio controls id="joinAudio" hidden></audio>':''}
+    ${info('沿用原切点，仅处理未通过的部分。只在本机运行，不发送音频。文字会另存，之后可重新分人。',true)}
+    ${issues.length&&p.reusable&&!p.missing?linkBtn('recoveryDraft','另存带待核标记的草稿',[task,p.signature,issues.length].join(',')):''}
+    ${linkBtn('ordinary','另开普通转写（按新切点核验整期）',p.uid)}`,
+    p.reusable===p.parts?'用现有结果生成稿件':'继续未完成部分',async()=>{
+      await api('resume',{task,signature:p.signature})
+      await queued()
+    })
+}
+handlers.recoveryDraft=value=>{
+  const [task,signature,n]=value.split(',')
+  popup('另存待核草稿',info('共 '+Number(n)+' 段无法可靠识别。草稿会在相应时间留下待核标记，保留原任务和已选稿件。本次不调用识别模型。'),
+    '保存草稿',async()=>{
+      await api('recoveryDraft',{task,signature})
+      await queued()
+    })
+}
+handlers.listenJoin=async value=>{
+  const [uid,start,end]=value.split(','),audio=$('#joinAudio')
+  $('#player')?.pause()
+  audio.src=fileUrl(uid,'voice')
+  audio.hidden=false
+  audio.currentTime=Number(start)
+  audio.ontimeupdate=()=>{if(audio.currentTime>=Number(end))audio.pause()}
+  await audio.play()
+}
+handlers.ordinary=async uid=>{
+  shutdownModal()
+  await openView('detail',{uid})
+  handlers.local()
+  if($("#mode [value=local]")){
+    $('#mode').value='local'
+    if($('#split'))$('#split').checked=false
+    $('#mode').onchange()
+  }
 }
 handlers.taskInfo=id=>{
   const t=tasks.find(x=>x.id===id)

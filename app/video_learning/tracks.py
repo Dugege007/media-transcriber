@@ -13,12 +13,12 @@ from tempfile import TemporaryDirectory
 import wave
 from uuid import uuid4
 
-from . import jobs, speakers, windows
-from .core import (checkpoint, child, digest, encoded, fingerprint, immutable, read, require,
+from . import fragments, jobs, speakers
+from .core import (Problem, checkpoint, child, digest, encoded, fingerprint, immutable, read, require,
                    run, seconds, stamp, tool, tools_dir)
 
 CUE = re.compile(r"^((?:\d+:)?\d+:\d{2}(?:[.,]\d+)?)\s*-->\s*((?:\d+:)?\d+:\d{2}(?:[.,]\d+)?)(?:\s+.*)?$")
-CHUNK = 600
+CHUNK = fragments.CHUNK
 
 
 def parse(content):
@@ -240,96 +240,107 @@ def model_argument(model, cache, expected, *, windows):
         yield str(alias.relative_to(cache))
 
 
-def transcribe(folder, language="auto", model=None, *, window=None, diarization=None, slices=None, meter=None):
-    """Offline Whisper, bounded windows with independent resumable outputs."""
+def transcribe(folder, language="auto", model=None, *, window=None, diarization=None, slices=None,
+               meter=None, expected=None):
+    """Verify before counting. A bad timestamp cannot invalidate other successful chunks."""
     require(re.fullmatch("[a-z]{2,3}|auto", language), "语言应为 zh、en 或 auto 等")
     exe = tool("whisper-cli")
     model = (Path(model) if model else tools_dir() / "ggml-small.bin").resolve()
     require(model.is_file(), "缺少本地 Whisper 模型")
-    path, audio = jobs.sound(folder)
-    identity = [audio["sha256"], fingerprint(model), fingerprint(Path(exe)), language, CHUNK]
-    offsets = None
-    if slices:
-        require(not window and not diarization and slices[0][0] == 0 and slices[-1][1] == audio["seconds"],
-                "联合转写须覆盖整段音频")
-        with wave.open(str(path), "rb") as src:
-            offsets = [0] + [round(b*src.getframerate()) for _, b in slices[:-1]] + [src.getnframes()]
-        identity.append({"method": "joint-v1", "offsets": offsets})
-    if diarization:
-        require(window is None, "局部转写不能同时使用整期按停顿切分")
-        turns = speakers.load(folder, diarization)["turns"]
-        with wave.open(str(path), "rb") as src:
-            offsets = windows.pauses(turns, src.getnframes(), src.getframerate(), CHUNK)
-        identity.append({"method": "pauses-v1", "offsets": offsets})
-    if window:
-        require(0 <= window[0] < window[1] <= audio["seconds"] + .5, "转写窗口超出音轨")
-        identity.append(window)
-    key = digest(encoded(identity))
-    cache = child(folder, "asr", key[:20])
-    cache.mkdir(parents=True, exist_ok=True)
-    model_arg = None
-    rows = []
-    reused = 0
-    clipped = []
-    with ExitStack() as aliases, wave.open(str(path), "rb") as wav:
-        rate = wav.getframerate()
-        left, right = (round(t * rate) for t in window) if window else (0, wav.getnframes())
-        right = min(right, wav.getnframes())
-        endpoints = offsets or [*range(left, right, CHUNK * rate), right]
-        if hasattr(meter, "begin"):
-            meter.begin(len(endpoints)-1, endpoints[1]/rate)
-        for index, (start, stop) in enumerate(zip(endpoints, endpoints[1:]), 1):
-            checkpoint(f"转写 · {index} / {len(endpoints)-1}")
-            offset = start / rate
-            saved = child(cache, f"{start}.json")
-            cached = saved.exists()
-            if cached:
-                stored = read(saved)
-                require(stored["key"] == key and stored["start"] == start and
-                        stored["hash"] == digest(encoded(stored["rows"])), "转写分片校验未通过")
-                segment = stored["rows"]
-                reused += 1
-            else:
-                token = uuid4().hex[:12]
-                clip = child(cache, token + ".wav")
-                wav.setpos(start)
-                with wave.open(str(clip), "wb") as out:
-                    out.setparams(wav.getparams())
-                    out.writeframes(wav.readframes(stop-start))
-                if model_arg is None:
-                    model_arg = aliases.enter_context(model_argument(model,cache,identity[1],windows=os.name=="nt"))
-                with meter.call(index,offset,stop/rate) if hasattr(meter,"call") else nullcontext():
-                    run([exe, "-m", model_arg, "-f", clip.name, "-t", str(min(6, os.cpu_count() or 2)),
-                         "-l", language, "-osrt", "-of", token, "-np"], timeout=3600,
-                        cwd=cache, label=f"本地转写 {index}/{len(endpoints)-1} · {stamp(offset)}")
-                srt = child(cache, token+".srt")
+    source = fragments.inputs(folder,model,exe)
+    plan = fragments.plan(folder,source,language,window=window,diarization=diarization,slices=slices)
+    if expected:
+        require(plan.preview()["signature"]==expected,"恢复计划有变化，请重新核验缓存")
+    cache = plan.cache
+    cache.mkdir(parents=True,exist_ok=True)
+    rate, endpoints = plan.rate, plan.offsets
+    total = len(endpoints)-1
+    rows,clipped,failed = [],[],[]
+    reused = repaired = verified = 0
+    covered = 0
+    with ExitStack() as stack, wave.open(str(child(folder,"audio.wav")),"rb") as wav:
+        scratch = None
+
+        def infer(left,right,attempt=0):
+            nonlocal scratch, model_arg
+            checkpoint(f"第 {index} / {total} 段" + (f" · 局部修复 {attempt}" if attempt else ""))
+            if scratch is None:
+                scratch = Path(stack.enter_context(TemporaryDirectory(dir=cache,prefix="inference-")))
+                model_arg = stack.enter_context(model_argument(model,scratch,source[1],windows=os.name=="nt"))
+            token = uuid4().hex[:12]
+            clip = child(scratch,token+".wav")
+            wav.setpos(left)
+            with wave.open(str(clip),"wb") as out:
+                out.setparams(wav.getparams())
+                out.writeframes(wav.readframes(right-left))
+            call = meter.call(index,left/rate,right/rate,attempt) if hasattr(meter,"call") else nullcontext()
+            with call:
+                run([exe, "-m", model_arg, "-f", clip.name, "-t", str(min(6, os.cpu_count() or 2)),
+                     "-l", language, "-osrt", "-of", token, "-np"], timeout=3600,
+                    cwd=scratch, label=f"本地转写 {index}/{total} · {stamp(left/rate)}")
+                srt = child(scratch,token+".srt")
                 require(srt.is_file(), "转写程序没有输出字幕")
-                raw = srt.read_text(encoding="utf-8-sig")
-                segment = [] if slices and not raw.strip() else parse(raw)
-                immutable(saved, {"key": key, "start": start, "rows": segment, "hash": digest(encoded(segment))})
-            if meter:
-                meter(index, stop/rate, endpoints[min(index+1, len(endpoints)-1)]/rate, cached)
+                data = srt.read_bytes()
+                if attempt:
+                    plan.candidate(left,right,attempt,data)
+                try:
+                    raw = data.decode("utf-8-sig")
+                    return parse(raw) if raw.strip() else []
+                except UnicodeDecodeError:
+                    raise fragments.InvalidOutput("encoding",data) from None
+                except (ValueError,KeyError,TypeError):
+                    raise fragments.InvalidOutput("format",data) from None
+
+        model_arg = None
+        if hasattr(meter,"begin"):
+            meter.begin(total,endpoints[1]/rate)
+        if not slices and not window and hasattr(meter,"bind"):
+            meter.bind(plan.key,language,diarization)
+        for index,(start,stop) in plan.pieces():
+            checkpoint(f"转写 · {index} / {total}")
+            offset,span = start/rate,(stop-start)/rate
+            segment,issue,repair_key = plan.inspect(start,stop)
+            cached = segment is not None
+            if not cached:
+                try:
+                    plan.store(start,infer(start,stop))
+                except fragments.InvalidOutput as exc:
+                    plan.keep_invalid(start,exc)
+                segment,issue,repair_key = plan.inspect(start,stop)
+            if issue is not None:
+                if hasattr(meter,"issue"):
+                    meter.issue(index,offset,issue)
+                adjacent = plan.load(stop,plan.key) if index<total else []
+                segment = fragments.repair(wav,plan,start,stop,segment,repair_key,infer,
+                                            rows if not slices else [],adjacent)
+                if segment is None:
+                    failed.append((index,offset))
+                    continue
+                repaired += 1
+                cached = False
+                if hasattr(meter,"issue"):
+                    meter.issue(index,offset,issue,True)
             if slices:
                 rows.append(" ".join(item["text"] for item in segment))
-                continue
-            for row in segment:
-                end = row["end"]
-                if offsets:
-                    span = (stop-start)/rate
-                    # Whisper may round its final subtitle up to the next whole
-                    # second. Keep the raw checkpoint and never cross the cut.
-                    require(row["start"] < span and (end <= span or
-                            (row is segment[-1] and end <= span + 1.0)),
-                            f"{stamp(offset)} 分段的文字超出语音范围，请核听或改用普通转写")
-                    if end > span:
+            else:
+                for row in segment:
+                    if row["end"]>span:
                         clipped.append(len(rows)+1)
-                        end = span
-                rows.append({"start": row["start"] + offset, "end": end + offset,
-                             "text": row["text"]})
+                    rows.append({"start":row["start"]+offset, "end":min(row["end"],span)+offset,
+                                 "text":row["text"]})
+            reused += int(cached)
+            verified += 1
+            covered += stop-start
+            if meter:
+                following = endpoints[min(index+1,total)]-stop
+                meter(verified,covered/rate,(covered+following)/rate,cached)
+    if failed:
+        i,at = failed[0]
+        raise Problem(f"{stamp(at)} 第 {i} 段的文字超出语音范围或字幕无效，"
+                      f"共 {len(failed)} 段待核，已保留其余 {verified} 段。请回听或查看恢复计划")
     if slices:
         return rows
     if window:
-        return {"window": window, "partial": True, "rows": rows, "reused_chunks": reused}
-    return {**register(folder, rows, "whisper-" + language + "-" + key[:10]), "reused_chunks": reused,
-            "chunks": len(endpoints)-1, "windowing": "pauses" if offsets else "fixed",
-            "clipped_ends": clipped}
+        return {"window":window, "partial":True, "rows":rows, "reused_chunks":reused}
+    return {**register(folder,rows,"whisper-"+language+"-"+plan.key[:10]), "reused_chunks":reused,
+            "repaired_chunks":repaired,"chunks":total,"windowing":plan.method,"clipped_ends":clipped}

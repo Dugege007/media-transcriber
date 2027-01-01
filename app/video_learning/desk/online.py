@@ -8,7 +8,7 @@ import threading
 import time
 import wave
 
-from .. import core, jobs, speakers, tracks
+from .. import core, fragments, jobs, speakers, tracks
 from ..core import Problem, child, digest, encoded, immutable, lock, read, require, save
 from .credentials import Vault
 from .providers import Declined, transcribe
@@ -65,9 +65,23 @@ def marker_state(directory, index):
     marker = child(directory, f"{index}.pending")
     if marker.exists():
         saved = read(marker)
-        if not saved.get("declined"):
-            return saved.get("request", "unknown")
+        if saved.get("declined") is not True:
+            return "pending-"+digest(encoded(saved))
     return "new"
+
+
+def checked_receipt(path, job, index):
+    try:
+        item = read(path)
+        require(item["job"] == job and item["index"] == index and isinstance(item["text"],str)
+                and digest(encoded(item["text"])) == item["hash"], "回执不匹配")
+        return item
+    except (OSError,ValueError,TypeError,KeyError):
+        raise Problem(f"第 {index+1} 段回执损坏，已暂停发送，请核对原有结果") from None
+
+
+def selector(c):
+    return digest(encoded([c["id"],c["revision"]]))
 
 
 class Online:
@@ -136,15 +150,26 @@ class Online:
             job = digest(encoded([identity, info["sha256"], cuts, version]))
             out = child(folder, "remote-asr", job)
             states = [] if local else [marker_state(out, i) for i in range(len(cuts))]
+            todo = [i+1 for i,s in enumerate(states) if s!="done"]
+            pending = [i+1 for i,s in enumerate(states) if s not in ("new","done")]
             done = states.count("done")
-            unknown = any(x not in ("new", "done") for x in states)
+            for i,state in enumerate(states):
+                if state=="done":
+                    states[i] = checked_receipt(child(out,f"{i}.json"),job,i)["hash"]
+            if local and len(configs)>1:
+                model = Path(self.components.models()[c["model"]])
+                common = fragments.plan(folder,fragments.inputs(folder,model,engine),language,slices=cuts)
+                preview = common.preview()
+                done = preview["reusable"]
+                states = [preview["signature"]]
             # A v0.1 OpenAI interruption must not become an unannounced paid replay.
             legacy = False
             if c["provider"] == "openai" and c["model"] == "gpt-transcribe" and done < len(cuts):
                 old_cuts = intervals(length, [dict(start=t["start"], end=t["end"]) for t in turns])
                 old = digest(encoded(["api.openai.com", c["model"], info["sha256"], old_cuts, version]))
                 legacy = child(folder, "remote-asr", old).is_dir()
-            lanes.append(dict(**c, job=job, done=done, pending=unknown or legacy,
+            lanes.append(dict(**c, job=job, done=done, pending=bool(pending) or legacy,
+                              pendingParts=todo if legacy else pending, requestParts=todo,
                               snapshot=digest(encoded(states)), parts=len(cuts), requests=0 if local else len(cuts)-done))
         return wav, cuts, lanes, density
 
@@ -157,6 +182,15 @@ class Online:
                     done=sum(c["done"] for c in lanes), pending=any(c["pending"] for c in lanes),
                     requests=sum(c["requests"] for c in lanes))
 
+    def recovery(self,folder,original):
+        options = {selector(c):c for c in self.settings()["options"]}
+        require(all(k in options for k in original["choices"]),"原服务已更改，请重新选择并核对费用")
+        choices = [options[k] for k in original["choices"]]
+        result = self.plan(folder,original["version"],choices,original["language"])
+        require([r["job"] for r in result["lanes"]]==original["jobs"],
+                "原音轨、模型或切点有变化，请重新选择服务")
+        return dict(result,kind="online",uid=folder.name,version=original["version"])
+
     def _remote(self, folder, wav, cuts, lane, progress, advance):
         directory = child(folder, "remote-asr", lane["job"])
         results = []
@@ -167,6 +201,9 @@ class Online:
                 marker = child(directory, f"{i}.pending")
                 cached = receipt.exists()
                 if not cached:
+                    require(i+1 in lane["requestParts"] and
+                            (marker_state(directory,i)=="new" or i+1 in lane["pendingParts"]),
+                            "回执状态已变化，请重新确认发送范围")
                     source.setpos(round(a*16000))
                     pcm = BytesIO()
                     with wave.open(pcm, "wb") as chunk:
@@ -174,21 +211,25 @@ class Online:
                         chunk.writeframes(source.readframes(round(b*16000)-round(a*16000)))
                     config = self.vault.resolve(lane)
                     save(marker, {"request": secrets.token_hex(12)})
+                    attempted = False
                     try:
                         with timing.call(advance,i+1,a,b):
+                            attempted = True
                             value = transcribe(pcm.getvalue(), config)
                     except Cancelled:
-                        save(marker, {"declined": True})
+                        if not attempted:
+                            save(marker, {"declined": True})
                         raise
                     except Declined:
                         save(marker, {"declined": True})
                         raise
                     except Exception:
                         raise Problem("在线请求的计费状态待核。已停止，未重发") from None
-                    immutable(receipt, dict(text=value, index=i, job=lane["job"], hash=digest(encoded(value))))
-                item = read(receipt)
-                require(item["job"] == lane["job"] and item["index"] == i and
-                        digest(encoded(item["text"])) == item["hash"], "片段回执不匹配")
+                    try:
+                        immutable(receipt, dict(text=value, index=i, job=lane["job"], hash=digest(encoded(value))))
+                    except (OSError,Problem):
+                        raise Problem("在线回执未能保存，可能已经计费。请核对资料库，未重发") from None
+                item = checked_receipt(receipt,lane["job"],i)
                 results.append(item["text"])
                 advance(i+1, b, cuts[min(i+1,len(cuts)-1)][1], cached)
         return results
@@ -197,8 +238,12 @@ class Online:
         uid, seg, choices, language, signature = self.tickets.take(ticket)
         require((uid,seg) == (folder.name,version), "资料或分段已变更，请重新确认")
         with lock(folder):
-            wav, cuts, lanes, density = self._spec(folder, version, choices, language)
-            require(digest(encoded(lanes)) == signature, "配置或回执已变更，请重新确认发送范围")
+            with timing.stage(progress,"validate"):
+                wav, cuts, lanes, density = self._spec(folder, version, choices, language)
+                require(digest(encoded(lanes)) == signature, "配置或回执已变更，请重新确认发送范围")
+            if hasattr(progress,"remember") and (len(lanes)>1 or lanes[0]["provider"]!="local"):
+                progress.remember(plan=dict(kind="online",language=language,version=version,
+                                            choices=[selector(c) for c in choices],jobs=[c["job"] for c in lanes]))
             require(acknowledge is True or not any(c["pending"] for c in lanes),
                     "此前可能已经计费，请核对后手动授权")
             meters = [timing.measure(progress, c, cuts[-1][1], len(cuts), density) for c in lanes]

@@ -3,6 +3,7 @@ from contextlib import contextmanager
 import statistics
 
 from ..core import Problem
+from ..fragments import InvalidOutput
 from .catalog import now
 
 
@@ -28,6 +29,8 @@ def display(row, clock):
 
 
 def error_code(exc):
+    if isinstance(exc,InvalidOutput):
+        return "invalid_result"
     if isinstance(exc, TimeoutError):
         return "timeout"
     if isinstance(exc, OSError):
@@ -57,6 +60,7 @@ class Meter:
                             state="waiting")
             lanes.append(self.row)
         self.rates = []
+        self.unresolved = {}
 
     def event(self, name, **fields):
         self.owner.journal.write(self.task, name, row=self.row, **fields)
@@ -83,6 +87,11 @@ class Meter:
             self.weight = _weight(self.row["length"], count, self.row["density"])
             if self.rates:
                 self.row["estimate"] = round(statistics.median(self.rates)*self.weight, 2)
+
+    def bind(self, key, language, version):
+        with self.owner.mutex:
+            self.row["input"] = dict(key=key, language=language, version=version)
+            self.owner.persist(self.task)
 
     def __call__(self, count, covered, following, reused=False):
         with self.owner.mutex:
@@ -123,11 +132,17 @@ class Meter:
     def issue(self, part, at, overrun, resolved=False):
         with self.owner.mutex:
             self.event("repaired" if resolved else "invalid_part", part=part, begin=at, overrun=overrun)
-            if not resolved:
-                self.row.update(problemPart=part, problemAt=at, overrun=overrun)
+            if resolved:
+                self.unresolved.pop(part,None)
             else:
-                for field in ("problemPart","problemAt","overrun","code"):
-                    self.row.pop(field, None)
+                self.unresolved[part] = (at,overrun)
+            for field in ("problemPart","problemAt","overrun","code"):
+                self.row.pop(field, None)
+            if self.unresolved:
+                first = min(self.unresolved)
+                begin,extra = self.unresolved[first]
+                self.row.update(problemPart=first,problemAt=begin,overrun=extra,
+                                code="timestamp" if extra else "invalid_result")
 
     def __exit__(self, kind, exc, trace):
         with self.owner.mutex:

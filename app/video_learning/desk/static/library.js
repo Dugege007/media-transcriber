@@ -263,6 +263,7 @@ renderers.queue=()=>{
       ${t.lanes?.length?progressLanes(t):t.state==='running'?'<div class="bars"></div>':''}
       <div class="between"><p class="muted wrap">${esc(t.message)}</p>
       <div class="actions">${['queued','running'].includes(t.state)?btn('cancel','停止','stop','tiny',t.id):''}
+      ${canRecover(t)?btn('recovery','查看恢复计划','queue','tiny',t.id):''}
       ${t.episode?btn('open','打开资料','right','tiny pale',t.episode):!active(t)?btn('settings','查看配置','settings','tiny','local'):''}</div></div>
     </article>`).join('')}</div>`:empty('queue','暂无处理任务','导入的内容和安装进度会显示在这里。',btn('import','导入','plus','primary')))
 }
