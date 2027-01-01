@@ -12,6 +12,7 @@ python -B -X utf8 app/studio.py --isolated open
 python -B -X utf8 app/studio.py --isolated config
 python -B -X utf8 app/studio.py --isolated list
 python -B -X utf8 app/studio.py --isolated import "节目.m4a" --lang zh --speakers auto
+python -B -X utf8 app/studio.py --isolated batch "圆桌" --preview --speakers 4-8
 ```
 
 ## 按模块调用
@@ -28,11 +29,20 @@ python -B -X utf8 app/studio.py --isolated import "节目.m4a" --lang zh --speak
 
 `call` 与 `rpc` 接受标准输入中的 UTF-8 JSON 对象。批量任务与长操作共用本机工作台，`open` 可进入并退出服务。MCP 工具前缀为 `media_transcriber_`。受管连接可跨进程复查仍在历史中的自有任务，手工配置的导入连接只在当前会话内识别自己提交的任务。
 
+### 转写计划和计时
+
+`speakers` 缺省或为空时关闭分人，`0` 为自动，`1`～`100` 为固定人数。`speakerRange` 的 `min`、`max` 为同一范围内的两个整数，不能同时指定非空 `speakers`。同步导入、批量预检、工作台及受管连接共用校验。受管连接只能查询自己提交的任务，不能读取完整诊断日志。
+
+用 `rpc recovery` 传入 `task` 预览旧任务。本机续转用 `rpc resume` 提交 `task` 和原计划的 `signature`。另开普通转写用 `rpc resumeOrdinary --confirm` 和 `ordinary.signature`。仅在没有缺失片段且仍有问题段时，用 `rpc recoveryDraft --confirm` 另存待核稿。在线恢复用返回的新票据和 `parentTask`，仍需按原有发送流程确认费用。切点和身份由本机复算。
+
+任务的 `elapsed` 与 `wait` 分别表示执行秒数和排队秒数。各路 `lanes` 单独记录 `elapsed`、`verified`、`reused` 和 `calls`。`calls` 包含局部修复时实际发生的调用。旧版 `count` 只代表处理数。时间戳按 UTC 写入，间隔用单调时钟测量，异常退出不补算停机时长。
+
 ## 测试与自检
 
 ```powershell
 python -B -X utf8 -m unittest discover -s tests
 python -B -X utf8 tools/smoke.py
+python -B -X utf8 tools/transcription_checks.py --browser "本机 Chromium 可执行文件"
 ```
 
 测试使用临时目录、合成素材和模拟服务。媒体集成测试需要 FFmpeg 与 FFprobe，可将它们加入 PATH，或设置 `VIDEO_LEARNING_TOOLS` 指向包含两个程序的目录。缺少工具时对应测试会跳过。

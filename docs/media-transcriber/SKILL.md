@@ -65,7 +65,8 @@ python -B -X utf8 app/studio.py --isolated open
 ```
 
 - 以本机 `modules` 与各子命令 `--help` 为准。`doctor`、`list` 与 `config` 可能含私人信息和本机路径，勿原样外发。用 `config --episode 节目编号 --analysis` 生成限定节目分析配置，按客户端界面逐项设置命令及参数。
-- `import 文件 --lang zh` 同步处理单个来源。`batch 来源… --preview` 先预检，执行时移除 `--preview` 并传 `--request-id 批次编号`。命令行的自动分人写成 `--speakers auto`。用 `rpc tasks` 核对队列回执。
+- `import 文件 --lang zh` 同步处理单个来源。`batch 来源… --preview` 先预检，执行时移除 `--preview` 并传 `--request-id 批次编号`。自动、固定人数、预计范围分别用 `--speakers auto`、`--speakers 4`、`--speakers 2-6`。受管接口可用 `speakerRange` 的整数 `min` 和 `max`，不得与非空 `speakers` 混用。
+- 用 `rpc tasks` 核对队列回执、执行用时和每路耗时。遇到失败先用 `rpc recovery` 和原任务号查看复用范围。在线发送仍须确认，计费状态不明时先核对账单。分组数不能当作已确认身份数。
 - `call` 和 `rpc` 从标准输入读取一个 UTF-8 JSON 对象。`call detail` 输入 `{"uid":"节目编号"}` 获取当前 `track` 和 `rev`。`rpc autoCorrect --confirm` 输入 `uid`、`tid`、`rev`，其中 `tid` 取当前 `track`。只有明确授权时才使用确认参数。
 - `scores 节目编号 --track 版本号` 返回完整报告。`changes 节目编号 --format json` 导出订正记录，`export 节目编号 --format srt` 导出字幕，后两项都读取 JSON 的 `content`。
 - 在线转写和在线文本审校优先在工作台核对服务、传输内容与计费。获准使用 CLI 时先用 `rpc plan` 或 `rpc reviewPlan`，核对目标、请求次数与未决回执，确认后才可用对应的 `rpc send --confirm` 或 `rpc sendReview --confirm`。票据单次使用，五分钟过期。回执不明先查任务和账单，不自动重发。MCP 不提供这些付费操作。
