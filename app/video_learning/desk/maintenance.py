@@ -281,14 +281,18 @@ def library_details(home):
     metadata = storage_dir(home)
     data = read(child(metadata, "catalog.json"))
     require(data.get("format") == 1, "不能确认资料库格式")
-    expected = {"catalog.json", "tasks.json", ".lock", journal.SUMMARY, "worker/.lock", journal.EVENTS}
+    expected = {"catalog.json", "tasks.json", ".lock", "worker/.lock"}
     counts = {"节目": len(data["episodes"]), "笔记": len(data["notes"]), "人物": len(data["people"]),
               "稿件": 0, "原件副本": 0, "在线记录": 0}
     inventory = files(home)
     for rel, path in inventory.items():
-        if rel.startswith(metadata.name + "/") and (rel.split("/", 1)[1] in expected or
-                                                    journal.VOLUME.fullmatch(rel.split("/", 1)[1])):
-            continue
+        if rel.startswith(metadata.name + "/"):
+            name = rel.split("/",1)[1]
+            if name in (journal.SUMMARY,journal.EVENTS) or journal.VOLUME.fullmatch(name):
+                journal.verify_log(path)
+                continue
+            if name in expected:
+                continue
         parts = rel.split("/")
         require(len(parts) >= 3 and parts[0] == "items" and parts[1] in data["episodes"] and
                 re.fullmatch("[0-9a-f]{24}", parts[1]), "资料库含未登记的内容")

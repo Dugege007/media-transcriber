@@ -1,9 +1,10 @@
 """Offline regressions for queue timing, missing clocks and safe logs."""
 import json
+import shutil
 from unittest.mock import patch
 
 from support import Sandbox, core
-from video_learning.desk import journal, timing
+from video_learning.desk import journal, maintenance, storage_dir, timing
 from test_transcription_recovery import failed_job
 from video_learning.desk.tasks import Tasks
 
@@ -153,3 +154,54 @@ class Timing(Sandbox):
                 self.assertNotIn(forbidden,raw)
         self.assertEqual([json.loads(line)["calls"] for line in
                           (self.folder/journal.SUMMARY).read_text(encoding="utf-8").splitlines()],[1,1,1])
+        self.assertTrue(worker.retry_logs()["damaged"])
+
+    def test_pruned_attempts_survive_volume_backup_and_untrusted_files_are_preserved(self):
+        base=storage_dir(self.library)
+        uid="d"*24
+        core.save(base/"catalog.json",dict(format=1,episodes={},notes={},people={},series={},rev=0))
+        worker=Tasks(base,background=False)
+        def action(update):
+            with update.meter(dict(name="私密名称",provider="local",model="small"),10,1) as lane:
+                lane(1,10,10,True)
+        with patch.object(journal,"ROTATE",24000):
+            for i in range(104):
+                worker.submit("标题",action if i==0 else lambda update:"完成",uid)
+                worker.run_next()
+        self.assertEqual(len(worker.list()),100)
+        self.assertGreater(worker.journal.volumes,0)
+        before=worker.attempts(uid)
+        self.assertEqual(len(before),104)
+        self.assertEqual(before[-1]["lanes"][0]["reused"],1)
+        self.assertNotIn("私密",str(before[-1]))
+        _,inventory=maintenance.library_details(self.library)
+        self.assertTrue(any(journal.VOLUME.fullmatch(p.name) for p in inventory.values()))
+        copied=self.root/"恢复测试"
+        shutil.copytree(self.library,copied)
+        restored=Tasks(storage_dir(copied),background=False)
+        self.assertEqual([t["id"] for t in restored.attempts(uid)],[t["id"] for t in before])
+        self.assertEqual(set(maintenance.library_details(copied)[1]),set(inventory))
+        core.save(storage_dir(copied)/"transcription-events.000099.jsonl",dict(text="其他材料"))
+        with self.assertRaisesRegex(core.Problem,"日志格式"):
+            maintenance.library_details(copied)
+        core.save(base/"transcription-events.backup.jsonl",dict(text="无关文件"))
+        with self.assertRaisesRegex(core.Problem,"未登记"):
+            maintenance.library_details(self.library)
+
+    def test_flush_failed_after_write_does_not_duplicate_records_on_retry(self):
+        worker=self.worker()
+        append=worker.journal._append
+        def fragile(name,data):
+            append(name,data)
+            raise OSError("insufficient space")
+        def action(update):
+            with update.meter(dict(provider="local",name="语音",model="base"),10,1) as lane:
+                lane(1,10,10,True)
+        with patch.object(worker.journal,"_append",side_effect=fragile):
+            worker.submit("名称",action)
+            worker.run_next()
+        self.assertEqual(worker.retry_logs()["remaining"],0)
+        self.assertEqual(len((self.folder/journal.SUMMARY).read_text().splitlines()),1)
+        events=list(worker.journal.events())
+        self.assertEqual(len(events),len({e["id"] for e in events}))
+        self.assertEqual(len([e for e in events if e["event"]=="task_end"]),1)

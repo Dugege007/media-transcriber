@@ -39,6 +39,8 @@ class Tasks:
                             row["lowerBound"] = True
                     elif row["state"] == "waiting":
                         row["state"] = "skipped"
+                    row.pop("startTime",None)
+                    row.pop("pieceTime",None)
                 task.update(message="上次运行已中断。请核对已有材料，再从资料详情继续")
         self.journal.reconcile(self.history)
         if self.history:
@@ -88,7 +90,7 @@ class Tasks:
                     if not t.get("logIncomplete") and not self.journal.issue:
                         t.pop("logIssue",None)
                 self.save()
-            return dict(remaining=len(self.journal.missing))
+            return dict(remaining=len(self.journal.missing),damaged=self.journal.damaged)
 
     def busy(self):
         with self.mutex:

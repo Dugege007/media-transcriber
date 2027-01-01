@@ -315,6 +315,6 @@ handlers.historyTimes=async uid=>{
 }
 handlers.retryLogs=async()=>{
   const r=await api('retryLogs')
-  say(r.remaining?'仍有日志未保存，请检查空间或写入权限。':'已重试保存可恢复的日志。')
+  say(r.remaining?'仍有日志未保存，请检查空间或写入权限。':r.damaged?'旧日志有损坏行，已保留原文件。请备份资料库后核对。':'已重试保存可恢复的日志。')
   await poll()
 }

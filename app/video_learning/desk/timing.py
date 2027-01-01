@@ -104,6 +104,8 @@ class Meter:
             row.update(count=count, verified=count, covered=covered, next=following, pieceTime=current,
                        reused=row["reused"]+int(reused), elapsed=round(current-self.start, 3))
             self.event("progress", verified=count, covered=covered, reused=row["reused"])
+            if not reused:
+                self.owner.persist(self.task)
             self.owner.check(self.task)
 
     @contextmanager
