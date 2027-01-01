@@ -32,6 +32,7 @@ CHROME = ("manifest.json sources.json open.js panel.html panel.css panel.mjs can
           "guard.mjs capture.html capture.mjs take.mjs take-ui.mjs podcast.mjs podcast-ui.mjs").split()
 TESTS += ("test_recorder.py", "test_recording_notes.py", "test_wasapi.py", "test_programme.py")
 TESTS += ("test_smart_recorder.py", "test_record_edit.py", "test_record_delivery.py", "test_player.py")
+TESTS += ("test_transcription_timing.py", "test_transcription_recovery.py")
 TESTS += ("test_local_clock.py", "test_tab_audio.py", "test_web_audio.mjs", "test_podcast.mjs")
 VERSION = json.loads((APP / "video_learning/desk/version.json").read_text(encoding="utf-8"))["version"]
 PREFIX = "media-transcriber-" + VERSION

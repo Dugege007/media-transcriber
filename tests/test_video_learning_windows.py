@@ -53,7 +53,7 @@ class PausePlan(Sandbox):
         version = self.fixture()
         with patch.object(tracks, "tool", return_value=Path(__file__)), \
                 patch.object(tracks, "run", side_effect=self.fake_whisper) as cli:
-            self.extra = .7
+            self.extra = 1  # the existing last-cue tolerance includes exactly one second
             first = tracks.transcribe(self.folder, "zh", self.model, diarization=version)
             self.assertEqual(first["chunks"], 5)
             self.assertEqual(first["clipped_ends"], [1, 2, 3, 4, 5])
