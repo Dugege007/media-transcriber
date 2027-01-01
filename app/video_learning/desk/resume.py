@@ -3,7 +3,7 @@ from pathlib import Path
 
 from .. import core, fragments, jobs, speakers, tracks, windows
 from ..core import Problem, digest, encoded, lock, require
-from . import partial, timing
+from . import learning, partial, timing
 
 
 def previous(tasks, task):
@@ -54,10 +54,12 @@ def preview(app, job):
     require(model,"原模型不可用，请先在本机组件中核对")
     source=fragments.inputs(folder,Path(model),core.tool("whisper-cli"))
     plan,lang,version=locate(folder,lane,source)
+    known=learning.matches(app.catalog,folder)
+    plan=plan.overlay(known)
     result=dict(plan.preview(),kind="local",uid=uid,language=lang,version=version,model=lane["model"])
     if version:
         try:
-            alt=fragments.plan(folder,source,lang).preview()
+            alt=fragments.plan(folder,source,lang).overlay(known).preview()
             result["ordinary"]={k:alt[k] for k in ("parts","reusable","signature")}
         except (ValueError, OSError):
             result["ordinaryError"]="普通转写的旧分片无法核验，仍可按原切点续转"
@@ -86,19 +88,23 @@ def start(app, task, signature, *, draft=False, ordinary=False):
                     app.components.ensure("whisper",p["model"])
                 app.preserve(uid)
             model=Path(app.components.models()[p["model"]])
+            params=learning.inputs(app.catalog,folder)
             if draft or ready:
                 with timing.stage(update,"save"):
                     plan,_,_=locate(folder,job["lanes"][0],fragments.inputs(folder,model,core.tool("whisper-cli")))
+                    plan=plan.overlay(params.get("learned",()))
                     require(plan.preview()["signature"]==signature,"检查期间分片已变化，请重新核对")
+                    if params:
+                        params["guard"]()
                     result,n=plan.draft()
-                    chosen=app.catalog.attach(uid,result["track"])
+                    chosen=learning.attach(app.catalog,uid,result["track"],result,update)
                     return "已复用缓存，未重复识别。"+partial.delivered(update,result["track"],n,chosen["selected"])
             config=dict(provider="local",name="本机 Whisper "+p["model"],model=p["model"])
             with timing.measure(update,config,jobs.status(folder)["duration"],p["parts"]) as meter:
                 result=tracks.transcribe(folder,p["language"],model,diarization=p["version"],meter=meter,
-                                         expected=signature,allow_draft=True)
+                                         expected=signature,allow_draft=True,**params)
             with timing.stage(update,"save"):
-                chosen=app.catalog.attach(uid,result["track"])
+                chosen=learning.attach(app.catalog,uid,result["track"],result,update)
         if result.get("pending_parts"):
             return partial.delivered(update,result["track"],len(result["pending_parts"]),chosen["selected"])
         suffix = ("原稿仍在使用，可从版本列表切换" if chosen["selected"]!=result["track"]

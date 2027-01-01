@@ -146,7 +146,7 @@ class Catalog:
         labels = tracks.load(folder, tid)[1].get("labels", {}) if tid else {}
         ep.update(track=tid, matches=matches or {}, updated=now(), voices=[v["name"] for v in labels.values()])
 
-    def attach(self, uid, tid=None, series="", *, replace=None):
+    def attach(self, uid, tid=None, series="", *, replace=None, learned=False):
         """Retry never displaces a selected human revision or rehomes an existing item."""
         folder = jobs.directory(self.home, uid)
         jobs.source_media(folder, recheck=False)
@@ -156,6 +156,9 @@ class Catalog:
             require(not series or not ep.get("series") or ep["series"] == series,
                     "材料已属于其他系列，可在详情中调整")
             ep["series"] = series or ep.get("series", "")
+            if learned:
+                from . import learning
+                learning.record_uses(db,folder,tid)
             current = ep.get("track")
             if tid and (not current or (replace is not None and current == replace)):
                 self.activate(folder, ep, tid)
@@ -230,6 +233,7 @@ class Catalog:
                 change = {"line": line, "before": before, "speaker_id": sid, "basis": basis}
                 new = speakers.review(folder, tid, {"decisions": [change]})["track"]
             if after != before or kind != row.get("sound_kind","speech"):
+                learning.invalidate(db,uid,row)
                 change = dict(line=line,before=before,after=after,basis=basis)
                 if kind!="speech":
                     change["sound_kind"] = kind

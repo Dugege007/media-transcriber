@@ -5,7 +5,7 @@ import re
 
 from .. import fragments, jobs, tracks
 from ..core import digest, encoded, lock, require
-from . import timing
+from . import learning, timing
 from .catalog import choose
 
 
@@ -83,7 +83,8 @@ def _candidate(rows, slot, previous, following):
     return text
 
 
-def retry(app, uid, tid, rev, line, model, language="auto"):
+def retry(app, uid, tid, rev, line, model, language="auto", prefer=True):
+    require(type(prefer) is bool, "请重新选择学习库复用方式")
     require(type(line) is int and type(rev) is int and isinstance(tid, str) and tid,
             "请刷新并核对待核行")
     require(isinstance(model, str) and model in app.components.models(), "请选择已安装的本机模型")
@@ -104,11 +105,17 @@ def retry(app, uid, tid, rev, line, model, language="auto"):
     rows = base["rows"]
     part = slot["part"]
     window = (slot["start"], slot["end"])
-    request = digest(encoded(["retry-part", uid, tid, line, model, language]))
+    request = digest(encoded(["retry-part", uid, tid, line, model, language, prefer]))
 
     def work(update):
         update.remember(draftTrack=tid, sourceTrack=tid, pendingCount=len(gaps))
         config = dict(provider="local", name="本机 Whisper "+model, model=model)
+        if prefer:
+            current()
+            new = learning.fill_slot(app.catalog,uid,tid,rev,slot)
+            if new:
+                update.remember(draftTrack=new,pendingCount=len(gaps)-1,learnedCount=1,learnedTrack=new)
+                return f"第 {part} 段与已核原音相同，已另存新版，原稿可从版本列表切回"
         with lock(app.components.path), lock(folder):
             current()
             app.components.ensure("whisper", model)

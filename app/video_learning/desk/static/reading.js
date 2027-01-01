@@ -184,7 +184,8 @@ function utterance(r){
   return `<article class="entry" id="line${r.line}">
     <button class="time" ${attr('seek',r.start)}>${time(r.start)}</button>
     <div class="grow">${name}${label?.automatic?' '+pill('自动','neutral'):''}
-      ${r.sound_kind?pill(r.sound_kind==='mixed'?'音乐中讲话':'无对白','neutral'):''}
+      ${r.sound_kind&&r.sound_kind!=='speech'?pill(r.sound_kind==='mixed'?'音乐中讲话':'无对白','neutral'):''}
+      ${r.learned?linkBtn('learnSource','学习库填录',r.line):''}
       <button class="word" ${attr('seek',r.start)}>${highlight(r.text)}</button></div>
     ${tool('correct','校对第 '+r.line+' 行','edit',r.line)}</article>`
 }
@@ -268,9 +269,10 @@ handlers.retryPart=id=>{
   popup('单段重试 · 第 '+row.part+' 段',`<b>${partRange(row)}</b>
     ${field('本机模型',`<select id="partModel">${models.map(m=>option(m,'Whisper '+m,cfg.model)).join('')}</select>`)}
     ${field('音频语言',`<select id="partLanguage">${choices(languages,'auto')}</select>`,'短片段可能误判语言。如果听到的是中文，建议直接选「中文」。')}
+    <label class="row"><input id="partLearn" type="checkbox" checked>优先复用已授权的相同原音</label>
     ${info('只在本机识别这一段。首次识别不可靠时会自动换一种方式重试。成功后另存新版，保留原稿和其他段落。',true)}`,
     '只重试此段',async()=>{
-      await api('retryPart',{...base,line:row.line,model:$('#partModel').value,language:$('#partLanguage').value})
+      await api('retryPart',{...base,line:row.line,model:$('#partModel').value,language:$('#partLanguage').value,prefer:$('#partLearn').checked})
       await queued()
     })
 }

@@ -75,7 +75,7 @@ class Workspace:
         self.home = home.resolve()
         self.catalog = Catalog(self.home)
         self.components = Components(state, inherit=inherit)
-        self.online = Online(self.components)
+        self.online = Online(self.components,self.catalog)
         self.review = review.Review(self)
         self.tasks = Tasks(self.catalog.base) if background else None
 
@@ -169,7 +169,8 @@ class Workspace:
                     model = choose_model(self.components, model_name)
                     self.components.ensure("whisper",model_name)
                     transcript = tracks.transcribe(folder,options.get("lang","auto"),model,
-                                                   diarization=plan, meter=advance, allow_draft=True)
+                                                   diarization=plan, meter=advance, allow_draft=True,
+                                                   **learning.inputs(self.catalog,folder))
                 source_tid = transcript["track"]
             pending = 0
             if seg:
@@ -178,7 +179,8 @@ class Workspace:
                 source_tid, pending = result["track"], result.get("pending",0)
         # On retranscription protect the selected version. Only explicit alignment advances it.
         with timing.stage(progress,"save"):
-            selected = self.catalog.attach(uid,source_tid,replace=tid if mode == "align" else None)
+            selected = (self.catalog.attach(uid,source_tid,replace=tid) if mode=="align" else
+                        learning.attach(self.catalog,uid,source_tid,transcript,progress))
         if mode == "local" and transcript.get("pending_parts"):
             return partial.delivered(progress,source_tid,len(transcript["pending_parts"]),selected["selected"])
         if selected["selected"] != source_tid:
@@ -267,7 +269,7 @@ class Workspace:
                 result = self.online.execute(folder,version,ticket,update,acknowledge)
             tid = result["track"]
             with timing.stage(update,"save"):
-                selected = self.catalog.attach(uid,tid)
+                selected = learning.attach(self.catalog,uid,tid,result,update)
             if result.get("pending_parts"):
                 return partial.delivered(update,tid,len(result["pending_parts"]),selected["selected"])
             if version and selected["selected"] == tid:

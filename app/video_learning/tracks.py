@@ -250,7 +250,7 @@ def model_argument(model, cache, expected, *, windows):
 
 
 def transcribe(folder, language="auto", model=None, *, window=None, diarization=None, slices=None,
-               meter=None, expected=None, allow_draft=False, strategy=""):
+               meter=None, expected=None, allow_draft=False, strategy="", learned=(), guard=None):
     """Verify before counting. A bad timestamp cannot invalidate other successful chunks."""
     require(re.fullmatch("[a-z]{2,3}|auto", language), "语言应为 zh、en 或 auto 等")
     exe = tool("whisper-cli")
@@ -260,6 +260,8 @@ def transcribe(folder, language="auto", model=None, *, window=None, diarization=
     plan = fragments.plan(folder,source,language,window=window,diarization=diarization,slices=slices,
                           strategy=strategy)
     save_partial = allow_draft and not window and not slices
+    if learned and save_partial:
+        plan = plan.overlay(learned)
     if expected:
         require(plan.preview()["signature"]==expected,"恢复计划有变化，请重新核验缓存")
     cache = plan.cache
@@ -358,8 +360,7 @@ def transcribe(folder, language="auto", model=None, *, window=None, diarization=
                 for row in segment:
                     if row["end"]>span:
                         clipped.append(len(rows)+1)
-                    rows.append({"start":row["start"]+offset, "end":min(row["end"],span)+offset,
-                                 "text":row["text"]})
+                    rows.append(plan.absolute(row,start,stop))
             reused += int(cached)
             verified += 1
             covered += stop-start
@@ -375,6 +376,8 @@ def transcribe(folder, language="auto", model=None, *, window=None, diarization=
             repaired -= int(not cached)
             if hasattr(meter,"invalidate"):
                 meter.invalidate(i,start/rate,verified,covered/rate,cached)
+    if plan.learned and guard:
+        guard()
     if failed and save_partial and verified and rows:
         checkpoint("正在保存已通过的文字并标记待核段")
         draft,_ = plan.draft()
@@ -391,4 +394,5 @@ def transcribe(folder, language="auto", model=None, *, window=None, diarization=
             raise fragments.Unresolved("单段转写没有有效文字")
         return {"window":window, "partial":True, "rows":rows, "reused_chunks":reused}
     return {**register(folder,rows,"whisper-"+language+"-"+plan.key[:10]), "reused_chunks":reused,
+            "learned_chunks":len(plan.learned),
             "repaired_chunks":repaired,"chunks":total,"windowing":plan.method,"clipped_ends":clipped}

@@ -1,6 +1,6 @@
 """Human decisions bound to local immutable tracks. No model output is enrolled implicitly."""
-from .. import sounds, speakers, tracks
-from ..core import Problem, require
+from .. import jobs, sounds, speakers, tracks
+from ..core import Problem, digest, encoded, require
 from . import learn_audio
 from .catalog import key, now, text
 
@@ -103,3 +103,79 @@ def eligible(db, uid):
 
 def matches(catalog, folder):
     return learn_audio.match(catalog.home,folder,eligible(catalog.load(),folder.name))
+
+
+def inputs(catalog,folder):
+    if not catalog:
+        return {}
+    choices = eligible(catalog.load(),folder.name)
+    found = learn_audio.match(catalog.home,folder,choices)
+    if not found:
+        return {}
+    def guard():
+        require(choices==eligible(catalog.load(),folder.name), "学习库或适用范围已变化，请重新核对后转写")
+    return dict(learned=found,guard=guard)
+
+
+def usage_key(uid,row):
+    return digest(encoded([uid,row["learned"],row["start"],row["end"]]))[:18]
+
+
+def record_uses(db,folder,tid,*,only=None):
+    uid = folder.name
+    allowed = {s["id"]:s for s in eligible(db,uid) if s["auto"]}
+    uses = library(db,True)["uses"]
+    for i,row in enumerate(tracks.load(folder,tid)[1]["rows"],1):
+        if not row.get("learned") or (only and only!=i):
+            continue
+        s = allowed.get(row["learned"])
+        require(s and (s["kind"],s["text"])==(row["sound_kind"],row["text"]),
+                "学习样本已变化，请重新核对后转写")
+        ident = usage_key(uid,row)
+        uses.setdefault(ident,dict(id=ident,sample=s["id"],episode=uid,track=tid,line=i,
+                                   start=row["start"],end=row["end"],when=now(),feedback=""))
+
+
+def invalidate(db,uid,row):
+    data = library(db)
+    if row.get("learned"):
+        use = data["uses"].get(usage_key(uid,row))
+        if use:
+            use.update(feedback="wrong",checked=now())
+    for item in data["samples"].values():
+        if item["state"]=="active" and (item["id"]==row.get("learned") or
+                (item["episode"]==uid and (item["start"],item["end"])==(row["start"],row["end"]))):
+            item.update(state="paused",auto=False,updated=now())
+
+
+def attach(catalog,uid,tid,result,update,**options):
+    count = result.get("learned_chunks",0)
+    chosen = catalog.attach(uid,tid,learned=bool(count),**options)
+    if count and hasattr(update,"remember"):
+        update.remember(learnedCount=count,learnedTrack=tid)
+    return chosen
+
+
+def fill_slot(catalog,uid,tid,rev,slot):
+    folder = jobs.directory(catalog.home,uid)
+    found = matches(catalog,folder)
+    if not found:
+        return
+    with learn_audio.opened(folder,verify=True) as (wav,_):
+        rate = wav.getframerate()
+        hit = next((h for h in found if round(h["start"]/rate,3)==slot["start"]
+                    and round(h["stop"]/rate,3)==slot["end"]),None)
+    if not hit:
+        return
+    with catalog.current(uid,tid,rev) as (folder,db,ep,base):
+        line = slot["line"]
+        rows = [dict(r) for r in base["rows"]]
+        row = rows[line-1]
+        change = dict(line=line,before=row["text"],after=hit["text"],basis="学习库 · 原音相同")
+        row.update(text=hit["text"],learned=hit["id"],sound_kind=hit["kind"])
+        new = tracks.register(folder,rows,"本机学习库",parent=tid,changes=[change],
+                              diarization=base.get("diarization"),labels=base.get("labels"),
+                              speaker_notes=base.get("speaker_notes"))["track"]
+        record_uses(db,folder,new,only=line)
+        catalog.activate(folder,ep,new)
+    return new

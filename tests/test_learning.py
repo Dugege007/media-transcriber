@@ -6,7 +6,7 @@ import wave
 
 from support import core, tracks
 from test_studio_desk import DeskFixture
-from video_learning import sounds, speakers
+from video_learning import fragments, sounds, speakers
 from video_learning.desk import identity, learning, recording_notes, service
 
 
@@ -222,3 +222,144 @@ class ExactAudio(LearningFixture):
         audio(self.dir,bytes(len(self.raw)))
         self.submit(auto=True)
         self.assertFalse(self.find(bytes(len(self.fragment))))
+
+
+class Inference(LearningFixture):
+    def setUp(self):
+        super().setUp()
+        self.model = self.root/"base.bin"
+        self.exe = self.root/"whisper"
+        core.save(self.model,b"model")
+        core.save(self.exe,b"cli")
+        for mod in (core,tracks):
+            self.enterContext(patch.object(mod,"tool",return_value=str(self.exe)))
+        self.enterContext(patch.object(self.app.components,"models",return_value={"base":str(self.model)}))
+        self.enterContext(patch.object(self.app.components,"ensure"))
+        self.calls = []
+        self.runner = self.enterContext(patch.object(tracks,"run",side_effect=self.infer))
+        self.initial = self.original()
+        self.saved = self.submit(auto=True)
+        self.source = fragments.inputs(self.dir,self.model,self.exe)
+
+    def infer(self,cmd,*,cwd,**kwargs):
+        with wave.open(str(cwd/cmd[cmd.index("-f")+1]),"rb") as w:
+            self.calls.append(w.readframes(w.getnframes()))
+        core.save(cwd/(cmd[cmd.index("-of")+1]+".srt"),"1\n00:00.000 --> 00:01.000\n普通对白\n".encode())
+
+    def finished(self):
+        self.app.tasks.queue.join()
+        task = self.rpc("tasks",{})[0]
+        self.assertEqual(task["state"],"done",task)
+        return task
+
+    def run_local(self):
+        self.app.local(self.uid,dict(mode="local",model="base",lang="zh"))
+        return self.finished()
+
+    def test_real_plan_skips_only_known_audio_preserves_raw_cache_and_selected_version(self):
+        plan = fragments.plan(self.dir,self.source,"zh")
+        task = self.run_local()
+        self.assertEqual(task["learnedCount"],1)
+        self.assertEqual(self.calls,[self.raw[:10*32000],self.raw[round(25.559*16000)*2:]])
+        self.assertEqual(plan.preview()["missing"],1)
+        self.assertEqual(self.app.detail(self.uid)["track"],self.saved["track"])
+        tid = task["learnedTrack"]
+        before,r,after = tracks.load(self.dir,tid)[1]["rows"]
+        self.assertEqual((before["start"],after["start"]),(0,25.559))
+        self.assertEqual((r["learned"],r["sound_kind"],r["text"]),(self.saved["sample"],"prelude","【歌曲前奏】"))
+        self.assertEqual(self.run_local()["learnedTrack"],tid)
+        self.assertEqual(len(self.calls),2)
+        self.assertEqual(len(self.cat.load()["learning"]["uses"]),1)
+        with self.cat.edit() as db:
+            db["learning"]["enabled"] = False
+        self.assertNotIn("learnedCount",self.run_local())
+        self.assertEqual(self.calls[-1],self.raw)
+        self.assertEqual(plan.preview()["reusable"],1)
+        self.assertEqual(plan.load(0,plan.key)[0]["text"],"普通对白")
+
+    def test_retry_and_correction_pause_reuse_and_keep_revision(self):
+        self.cat.switch(self.uid,self.initial,self.cat.load()["rev"])
+        self.rpc("retryPart",dict(uid=self.uid,tid=self.initial,rev=self.cat.load()["rev"],line=2,model="base"))
+        task = self.finished()
+        self.assertEqual((task["learnedCount"],task["currentPending"]),(1,0))
+        self.assertFalse(self.calls)
+        self.submit(remember=False,kind="mixed",after="背景里有人在说话",basis="回听")
+        self.assertFalse(learning.matches(self.cat,self.dir))
+        use, = self.cat.load()["learning"]["uses"].values()
+        self.assertEqual(use["feedback"],"wrong")
+        self.assertEqual(self.learned()["samples"][0]["state"],"paused")
+        self.cat.switch(self.uid,self.initial,self.cat.load()["rev"])
+        self.assertEqual(len(self.app.detail(self.uid)["pendingParts"]),1)
+
+    def test_immutable_preview_resume_and_single_lane_speaker_alignment(self):
+        from test_transcription_recovery import failed_job
+        job = failed_job()
+        job["episode"]=self.uid
+        plan = fragments.plan(self.dir,self.source,"zh")
+        job["lanes"][0].update(model="base",input=dict(key=plan.key,language="zh"))
+        self.app.tasks.history.append(job)
+        p = self.app.recovery(job["id"])
+        self.assertEqual((p["learned"],p["reusable"],p["missing"]),(1,1,2))
+        self.rpc("resume",dict(task=job["id"],signature=p["signature"]))
+        self.assertEqual(self.finished()["learnedCount"],1)
+        self.assertEqual(len(self.calls),2)
+        v,_ = speakers.store(self.dir,[dict(start=0,end=46,speaker_id="S1")],"test")
+        proposed = self.app.online.plan(self.dir,v,[dict(id="local-base",revision="base")])
+        self.app.send(self.uid,proposed["ticket"],v)
+        t = self.finished()
+        self.assertEqual(t["learnedCount"],1)
+        row = tracks.load(self.dir,t["learnedTrack"])[1]["rows"][1]
+        self.assertTrue(sounds.event(row))
+        self.assertNotIn("speaker_id",row)
+        self.assertEqual(len(self.cat.load()["learning"]["uses"]),1)
+
+    def test_guard_scope_changes_and_strict_paths(self):
+        params = learning.inputs(self.cat,self.dir)
+        plan = fragments.plan(self.dir,self.source,"zh")
+        known = plan.overlay(params["learned"])
+        old = known.preview()["signature"]
+        with self.cat.edit() as db:
+            db["learning"]["enabled"]=False
+        with self.assertRaisesRegex(core.Problem,"恢复计划"):
+            tracks.transcribe(self.dir,"zh",self.model,expected=old,allow_draft=True)
+        with self.assertRaisesRegex(core.Problem,"学习库"):
+            tracks.transcribe(self.dir,"zh",self.model,allow_draft=True,**params)
+        self.assertFalse(self.cat.load()["learning"]["uses"])
+        self.assertEqual(plan.preview()["missing"],1)
+        rows = tracks.transcribe(self.dir,"zh",self.model,slices=[(0,46)],**params)
+        self.assertEqual(rows,["普通对白"])
+        self.assertEqual(self.calls[-1],self.raw)
+
+    def test_learned_chunk_survives_other_unresolved_piece(self):
+        plan = fragments.plan(self.dir,self.source,"zh").overlay(learning.matches(self.cat,self.dir))
+        plan.store(0,[dict(start=0,end=80,text="时间越界")])
+        with self.assertRaisesRegex(core.Problem,"尚未转写"):
+            plan.draft()
+        plan.store(plan.offsets[2],[dict(start=0,end=80,text="时间越界")])
+        result,n = plan.draft()
+        self.assertEqual((result["learned_chunks"],n),(1,2))
+        row = tracks.load(self.dir,result["track"])[1]["rows"][1]
+        self.assertEqual(row["learned"],self.saved["sample"])
+
+    def test_full_recording_and_cancellation_during_lookup(self):
+        from video_learning.desk.tasks import Cancelled
+        tid = tracks.register(self.dir,[dict(start=0,end=46,text="需要核听")],"fixture")["track"]
+        self.cat.switch(self.uid,tid,self.cat.load()["rev"])
+        with self.cat.edit() as db:
+            db["learning"]["samples"][self.saved["sample"]]["state"]="withdrawn"
+        self.submit(line=1,auto=True,kind="speech",after="已核实的人声",basis="回听确认")
+        def cancel(message):
+            if message=="比对本机已核音频":
+                raise Cancelled("取消")
+        token = core.progress.set(cancel)
+        try:
+            with self.assertRaises(Cancelled):
+                learning.matches(self.cat,self.dir)
+        finally:
+            core.progress.reset(token)
+        self.assertFalse(self.cat.load()["learning"]["uses"])
+        result = self.run_local()
+        self.assertEqual(result["learnedCount"],1)
+        row, = tracks.load(self.dir,result["learnedTrack"])[1]["rows"]
+        self.assertEqual(row["text"],"已核实的人声")
+        self.assertFalse(self.calls)

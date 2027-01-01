@@ -12,7 +12,7 @@ from .. import core, fragments, jobs, speakers, tracks
 from ..core import Problem, child, digest, encoded, immutable, lock, read, require, save
 from .credentials import Vault
 from .providers import Declined, transcribe
-from . import reconcile, timing
+from . import learning, reconcile, timing
 from .tasks import Cancelled
 
 
@@ -88,8 +88,9 @@ def selector(c):
 
 
 class Online:
-    def __init__(self, components):
+    def __init__(self, components, catalog=None):
         self.components = components
+        self.catalog = catalog
         self.vault = Vault(components.state)
         self.tickets = Tickets()
 
@@ -259,7 +260,8 @@ class Online:
                             model = Path(self.components.models()[lane["model"]])
                             if len(lanes) == 1:
                                 return tracks.transcribe(folder, language, model, diarization=version,
-                                                         meter=advance, allow_draft=True)
+                                                         meter=advance, allow_draft=True,
+                                                         **learning.inputs(self.catalog,folder))
                             return tracks.transcribe(folder, language, model, slices=cuts, meter=advance)
                         return self._remote(folder, wav, cuts, lane, progress, advance)
                 finally:
@@ -287,6 +289,7 @@ class Online:
                 if version:
                     with timing.stage(progress,"align"):
                         aligned = speakers.annotate(folder, results[0]["track"], version)
+                        aligned["learned_chunks"] = results[0].get("learned_chunks",0)
                         if results[0].get("pending_parts"):
                             aligned["pending_parts"] = results[0]["pending_parts"]
                         return aligned

@@ -256,6 +256,7 @@ handlers.recovery=async task=>{
   popup('恢复计划',`<h3 class="wrap">${esc(t.title)}</h3>
     <small>本机 Whisper ${esc(p.model)} · ${p.language==='auto'?'自动检测语言':esc(p.language)} · 共 ${p.parts} 段</small>
     <div class="paper stack tight"><div class="between">可复用 <b>${p.reusable} 段</b></div>
+    ${p.learned?`<small>其中 ${p.learned} 段来自校对学习库，原音相同，无需识别</small>`:''}
       <div class="between">待修复 <b>${issues.length} 段</b></div>
       <div class="between">未处理 <b>${p.missing} 段</b></div></div>
     ${issues.map(x=>`<div class="between"><span>第 ${x.part} 段 · ${time(x.begin)}–${time(x.end)}${x.overrun?' · 越界 '+x.overrun.toFixed(2)+' 秒':' · 字幕待核'}</span>

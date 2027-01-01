@@ -304,6 +304,7 @@ function taskCard(group){
       <div class="actions">${linkBtn('taskInfo',taskTiming(t),t.id)}
       ${pill(t.interrupted?'已中断':status,t.state==='failed'?'fail':active(t)||complete&&pending?'wait':t.state==='done'?'':'neutral')}</div></div>
       ${followUp?info(followUp):''}
+      ${t.learnedCount&&t.state==='done'?info('本机学习库已自动填录 '+t.learnedCount+' 段，在稿件中可核对来源。'):''}
       ${group.some(row=>row.logIssue)?`<div class="alert">日志未完整保存，请检查磁盘与权限。${linkBtn('retryLogs','重试补记')}</div>`:''}
       ${t.archiveDue&&t===tasks[0]?info('诊断日志已达到 5 卷，请按需归档。',true):''}
       ${t.lanes?.length?progressLanes(t):t.state==='running'?'<div class="bars"></div>':''}

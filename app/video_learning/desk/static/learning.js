@@ -93,6 +93,15 @@ function sampleDetail(s){
     <div class="actions">${linkBtn('studyOpen','打开原资料',s.id)}</div>`
 }
 handlers.studyDetail=id=>popup('样本记录',sampleDetail(sampleAt(id)))
+handlers.learnSource=async line=>{
+  const row=detail.rows.find(r=>r.line===+line)
+  study=await api('learning')
+  const s=sampleAt(row.learned)
+  if(!s)return popup('学习库填录',info('原样本不在当前学习库，已保留稿件。'))
+  $('#player')?.pause()
+  popup('学习库填录',`<div class="actions">${btn('listen','回听本段','play','tiny',[detail.id,row.start,row.end].join(','))}
+    ${linkBtn('correct','校对本段',row.line)}</div>${sampleDetail(s)}`)
+}
 handlers.studyListen=async id=>{
   handlers.studyDetail(id)
   await handlers.playStudy(id,$('#modal [data-op=playStudy]'))
