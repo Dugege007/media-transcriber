@@ -95,6 +95,38 @@ class Timing(Sandbox):
         self.assertEqual((task["state"],task["elapsed"]),("cancelled",6))
         self.assertEqual(task["lanes"][0]["elapsed"],6)
 
+    def test_exit_before_first_heartbeat_freezes_completed_and_live_lanes(self):
+        worker=self.worker()
+        snapshot=self.root/"进程中断"
+        def action(update):
+            first,second,_=(update.meter(dict(provider=p,name="服务",model="small"),12,2)
+                            for p in ("local","compatible","doubao"))
+            with second:
+                with first:
+                    self.clock.spend(5)
+                    first(2,12,12)
+                with second.call(1,0,6):
+                    self.clock.spend(1)
+                second(1,6,12)
+                with second.call(2,6,12):
+                    shutil.copytree(self.folder,snapshot)
+        worker.submit("运行中",action)
+        worker.submit("排队中",lambda update:"")
+        worker.run_next()
+        self.clock.spend(3600)
+        for _ in range(2):
+            reopened=Tasks(snapshot,background=False,clock=self.clock)
+            queued,job=reopened.list()
+            self.assertNotIn("elapsed",queued)
+            self.assertEqual((job["elapsed"],job["lowerBound"]),(6,True))
+            a,b,c=job["lanes"]
+            self.assertEqual((a["state"],a["elapsed"]),("done",5))
+            self.assertEqual((b["state"],b["elapsed"],b["lowerBound"],b["calls"]),("failed",6,True,2))
+            self.assertEqual(c["state"],"skipped")
+            self.assertNotIn("elapsed",c)
+            self.assertEqual(len((snapshot/journal.SUMMARY).read_text().splitlines()),2)
+            self.assertEqual(sum(e["event"]=="task_end" for e in reopened.journal.events()),2)
+
     def test_stale_task_and_durable_success_receive_one_terminal_record(self):
         worker = self.worker()
         def action(update):

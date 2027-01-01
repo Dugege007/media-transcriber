@@ -119,6 +119,7 @@ class Meter:
             start = self.owner.clock()
             details = dict(part=part, begin=begin, end=end, attempt=attempt, number=row["calls"])
             self.event("call_start", **details)
+            self.owner.persist(self.task)
         code = ""
         try:
             yield

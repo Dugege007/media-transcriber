@@ -101,6 +101,13 @@ class Tasks:
         save(self.file, self.history)
 
     def persist(self, task):
+        # A crash may precede the first heartbeat. Every durable checkpoint
+        # must include the same monotonic lower bound for all active clocks.
+        if task["state"] in LIVE:
+            current = self.clock()
+            for row in [task,*task.get("lanes",[]),*task.get("stages",[])]:
+                if row["state"] in LIVE and "startTime" in row:
+                    row["elapsed"] = round(max(0,current-row["startTime"]),3)
         try:
             self.save()
         except (OSError, ValueError):
@@ -179,9 +186,6 @@ class Tasks:
             with self.mutex:
                 if task["state"] not in LIVE or stop.is_set():
                     return
-                for row in [task,*task.get("lanes",[]),*task.get("stages",[])]:
-                    if row["state"] in LIVE and "startTime" in row:
-                        row["elapsed"] = round(self.clock()-row["startTime"],3)
                 self.persist(task)
 
     @contextmanager
@@ -191,6 +195,7 @@ class Tasks:
             row = dict(name=name, state="running", started=now(), startTime=self.clock())
             task.setdefault("stages",[]).append(row)
             self.journal.write(task,"stage_start",stage=name)
+            self.persist(task)
         state = "done"
         try:
             yield
@@ -201,6 +206,7 @@ class Tasks:
             with self.mutex:
                 row.update(state=state, ended=now(), elapsed=round(self.clock()-row["startTime"],3))
                 self.journal.write(task,"stage_end",stage=name,state=state,elapsed=row["elapsed"])
+                self.persist(task)
 
     def perform(self, task, action, completed=None):
         def update(note, uid=None):
