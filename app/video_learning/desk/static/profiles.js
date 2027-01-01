@@ -10,7 +10,7 @@ function groupingSummary(g){
   return `<div class="stack tight wrap">
     <small>${esc(g.label)}${g.active?' · 当前稿':''}</small>
     <strong>${g.count} 个声音分组 · ${g.segments} 段发言</strong>
-    <small>${g.active?'手动确认 '+g.confirmed+' 人':'未关联当前稿'} · ${g.shortCount} 组累计不足 20 秒</small>
+    <small>${g.active?'手动确认 '+g.confirmed+' 人':'本版尚未核对身份'} · ${g.shortCount} 组累计不足 20 秒</small>
     ${g.notice?info(g.notice+'。短发言也可能来自嘉宾。'):''}</div>`
 }
 function groupPanel(){
@@ -18,7 +18,13 @@ function groupPanel(){
   if(!g)return detail.groupings?.length?info('分段无法核验，请检查原始文件。'):''
   return `<div class="paper stack tight">${groupingSummary(g)}
     <div class="actions">${btn('groups','分组与试听','sound','tiny pale',g.diarization)}
-    ${cfg.ready.speakers?linkBtn('local','调整人数'):''}</div></div>`
+    ${g.active&&g.count>1?linkBtn('mergePreview','合并编号'):''}
+    ${cfg.ready.speakers?linkBtn('local','调整人数'):''}
+    ${undoGroupLink(g)}</div></div>`
+}
+function undoGroupLink(g){
+  const current=detail.versions.find(v=>v.track===detail.track)
+  return g.active&&current?.engine==='本期编号合并'&&current.parent?linkBtn('switch','撤销合并，切回原稿',current.parent):''
 }
 function groupSamples(g,sid){
   const samples=g.clips[sid]||[],anchor=g.anchors[sid]
@@ -39,6 +45,42 @@ handlers.groups=version=>{
       ${groupSamples(g,sid)}</div>`).join('')}
     ${items.length!==detail.groupings.length?info('有分段无法核验，已停用相应版本。'):''}`)
   $('#groupVersion').onchange=e=>handlers.groups(e.target.value)
+}
+handlers.mergePreview=()=>{
+  const g=selectedGroups(),ids=Object.keys(g.seconds).sort()
+  if(!g.active||ids.length<2)throw new Error('请先选择已分人的逐字稿')
+  const base={...baseFields(),version:g.diarization}
+  const label=sid=>detail.labels[sid]?sid+' · '+who(sid):sid
+  const picker=(id,n)=>`<select id="${id}">${ids.map(s=>option(s,label(s),ids[n])).join('')}</select>`
+  popup('合并本期编号',`<small>分别试听两个编号，确认属于同一人后再合并。</small>
+    <audio id="sample" hidden controls></audio>
+    ${field('将这个编号',picker('mergeFrom',0))}<div id="firstClips"></div>
+    ${field('并入这个编号',picker('mergeTo',1))}<div id="secondClips"></div>`,'预览合并',async()=>{
+      const source=$('#mergeFrom').value,target=$('#mergeTo').value
+      const inputs={...base,source,target}
+      const p=await api('previewMerge',inputs)
+      popup('确认合并',`<h3 class="wrap">${esc(label(source))} → ${esc(label(target))}</h3>
+        <div class="paper stack tight"><strong>${p.before} 组变为 ${p.after} 组 · 影响 ${p.affected} 行</strong>
+          <div>${p.pending} 行仍需核对 · ${p.overlaps} 处发言重叠</div>
+          <div>${p.confirmed?'保留本期姓名「'+esc(p.confirmed)+'」':'合并后暂未命名'}${p.automatic?' · 撤回 '+p.automatic+' 项自动标注':''}</div></div>
+        ${p.examples.slice(0,3).map(i=>`<small class="wrap">第 ${i} 行　${esc(detail.rows[i-1].text.slice(0,55))}</small>`).join('')}
+        ${info('另存新的分段和文字版本，原话与时间不变。不会更新常驻人物档案。切回原稿即可撤销。',true)}
+        ${check('confirmGroup','我已试听，确认这两个编号属于同一人',false)}`,'合并并另存',async()=>{
+          if(!$('#confirmGroup').checked)throw new Error('请试听并确认两个编号属于同一人')
+          await api('mergeGroups',{...inputs,signature:p.signature,confirm:true})
+          ui.speaker=''
+          await updated('已另存分人版本，可在本期人物中撤销')
+        })
+      return false
+    })
+  const refresh=()=>{
+    $('#sample').pause()
+    $('#sample').hidden=true
+    $('#firstClips').innerHTML=groupSamples(g,$('#mergeFrom').value)
+    $('#secondClips').innerHTML=groupSamples(g,$('#mergeTo').value)
+  }
+  $('#mergeFrom').onchange=$('#mergeTo').onchange=refresh
+  refresh()
 }
 function voicesView(){
   const d=detail

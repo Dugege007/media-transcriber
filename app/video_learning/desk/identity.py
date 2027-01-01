@@ -32,14 +32,15 @@ def protect(raw, decrypt=False):
         ctypes.windll.kernel32.LocalFree(ctypes.c_void_p(out.data))
 
 
-def select_clips(track, folder=None, *, spread=False):
+def select_clips(track, folder=None, *, spread=False, blocked=()):
     """Choose separate non-overlapping excerpts. Adjacent rows of one turn count once."""
     runs = []
     rows = track["rows"]
     if folder is not None and track.get("diarization"):
         # Use actual speech turns, not sentence boundaries inferred by ASR.
         # Ambiguous text is deliberately left pending even when a voice matches.
-        rows = speakers.load(folder, track["diarization"])["turns"]
+        data = speakers.load(folder, track["diarization"])
+        rows,blocked = data["turns"],data["settings"].get("overlaps",())
     for row in rows:
         who = row.get("speaker_id")
         a, b = row["start"], row["end"]
@@ -51,7 +52,8 @@ def select_clips(track, folder=None, *, spread=False):
     previous_end = 0
     for i, (a, b, who) in enumerate(runs):
         next_start = runs[i+1][0] if i+1 < len(runs) else math.inf
-        if who and a >= previous_end and b <= next_start and b-a >= 2.8:
+        if (who and a >= previous_end and b <= next_start and b-a >= 2.8 and
+                not any(a<right and b>left for left,right in blocked)):
             start = a + .22
             choices[who].append([round(start, 3), round(min(b-.22, start+12), 3)])
         previous_end = max(previous_end, b)

@@ -11,7 +11,9 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"tests"))
 from test_transcription_recovery import failed_job
+from test_speaker_groups import episode, turns
 from support import core
+from video_learning import speakers
 from video_learning.desk import server, service
 
 
@@ -34,7 +36,7 @@ def controls(page, shots):
         assert "超时 · 38 秒" in rows.nth(2).inner_text()
         assert "未记录" in page.locator("[data-op=taskInfo]").first.inner_text()
         if shots:
-            page.screenshot(path=shots/f"timing-{size}.png",full_page=True)
+            page.screenshot(path=shots/f"timing-{size}.png",full_page=True,animations="disabled")
         rows.first.focus()
         page.keyboard.press("Enter")
         assert "56 分 56 秒" in page.locator("#modal").inner_text()
@@ -42,6 +44,91 @@ def controls(page, shots):
         rows.nth(2).click()
         assert "第 3 路" in page.locator("#modal").inner_text()
         page.keyboard.press("Escape")
+
+
+def grouping_controls(page,app,folder,shots):
+    uid=folder.name
+    def show():
+        page.evaluate("uid=>openView('detail',{uid})",uid)
+        page.locator("#participants [data-op=groups]").wait_for()
+
+    def modal(name):
+        page.locator('#modalTitle',has_text=name).wait_for()
+        assert page.locator('#modal').evaluate('e=>e.scrollWidth<=e.clientWidth+1'),name
+        if shots:
+            page.screenshot(path=shots/f"{name}-{page.viewport_size['width']}.png",animations="disabled")
+
+    def close():
+        page.keyboard.press('Escape')
+        page.locator('#modal').wait_for(state="hidden")
+
+    show()
+    assert "43 个声音分组" in page.locator('#participants').inner_text()
+    assert "22 组累计不足" in page.locator('#participants').inner_text()
+    page.locator('[data-op=online]').first.click()
+    assert page.locator('#segmentation').input_value()==""
+    assert "可能被拆得过细" in page.locator('#segmentation').inner_text()
+    close()
+    for width in (360,1280):
+        page.set_viewport_size({"width":width,"height":820})
+        page.locator("#participants [data-op=groups]").click()
+        modal('声音分组与试听')
+        close()
+        page.locator('[data-op=local]').first.click()
+        page.check('#split')
+        page.select_option('#count','range')
+        for low,high in [("1",""),("2","1"),("0","2"),("1.5","3"),("1","101")]:
+            page.fill("#speakerMin",low)
+            page.fill("#speakerMax",high)
+            assert not page.locator('#dialogForm').evaluate('e=>e.checkValidity()')
+        for low,high in [(1,100),(2,3),(6,10),(4,4),(3,5)]:
+            page.fill("#speakerMin",str(low))
+            page.fill("#speakerMax",str(high))
+            assert page.locator('#dialogForm').evaluate('e=>e.checkValidity()')
+            config=page.evaluate("processing()")
+            if low==high:
+                assert config['speakers']==low and 'speakerRange' not in config
+            else:
+                assert config['speakerRange']==dict(min=low,max=high)
+        modal("本机处理")
+        page.uncheck('#split')
+        assert page.evaluate("processing().speakers===null && !processing().speakerRange")
+        close()
+    app.import_text(uid,"1\n00:00.000 --> 00:02.000\n如何准备这次圆桌讨论？\n\n"
+                        "2\n00:22.000 --> 00:25.000\n先把每个问题写下来。\n")
+    show()
+    page.locator('[data-op=local]').first.click()
+    assert page.locator('#mode').input_value()=="align"
+    page.select_option('#count','range')
+    page.fill("#speakerMin","3")
+    page.fill("#speakerMax","5")
+    page.click('#accept')
+    page.locator('#modal').wait_for(state="hidden")
+    app.tasks.queue.join()
+    assert app.tasks.list()[0]["state"]=="done",app.tasks.list()[0]
+    show()
+    original=app.detail(uid)
+    for width in (1280,360):
+        page.set_viewport_size({"width":width,"height":820})
+        page.locator('[data-op=mergePreview]').click()
+        modal('合并本期编号')
+        page.locator('#modal [data-op=listen]').first.click()
+        page.locator('#sample').wait_for()
+        page.locator('#modal [data-op=listen]').last.click()
+        page.click('#accept')
+        modal('确认合并')
+        assert app.detail(uid)["track"]==original["track"]
+        page.click('#accept')
+        page.locator('#message').wait_for()
+        assert app.detail(uid)["track"]==original["track"]
+        page.check("#confirmGroup")
+        page.click('#accept')
+        page.locator('#modal').wait_for(state="hidden")
+        assert "4 个声音分组" in page.locator('#participants').inner_text()
+        page.locator("#participants [data-op=switch]").click()
+        page.get_by_text("5 个声音分组",exact=False).first.wait_for()
+        assert app.detail(uid)["rows"]==original["rows"]
+        assert page.locator("body").evaluate("e=>e.scrollWidth<=innerWidth")
 
 
 def verify(pw, home, shots, browser=None):
@@ -59,9 +146,18 @@ def verify(pw, home, shots, browser=None):
     config=app.components.inspect()
     config.update(tutorial="skip",model="small",local=True)
     config["ready"].update(speakers=True,ffmpeg=True)
+    folder=episode(app,duration=960)
+    def predict(path,count):
+        v,data=speakers.store(path,turns(count or 43,0 if count else 22),"fixture",settings=dict(count=count))
+        return speakers.summary(v,data)
+    predict(folder,0)
+    services=app.online.settings()
+    services.update(default="local-small",options=[dict(provider="local",model="small",id="local-small",
+                    name="本机 Whisper small",revision="small")])
     errors=[]
     with server.LocalServer(app,"test",{"os":"windows"}) as http, patch.object(
-            app.components,"inspect",return_value=config):
+            app.components,"inspect",return_value=config),patch.object(app.components,"ensure"),patch.object(
+            speakers,"diarize",side_effect=predict),patch.object(app.online,"settings",return_value=services):
         threading.Thread(target=http.serve_forever,daemon=True).start()
         try:
             with pw.chromium.launch(headless=True,executable_path=browser) as chrome:
@@ -70,6 +166,7 @@ def verify(pw, home, shots, browser=None):
                 page.on("pageerror",lambda err:errors.append(str(err)))
                 page.goto(f"http://{http.host}/#{http.token}")
                 controls(page,shots)
+                grouping_controls(page,app,folder,shots)
                 assert not errors,errors
         finally:
             http.shutdown()

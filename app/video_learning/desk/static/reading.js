@@ -141,7 +141,9 @@ function readingControls(){
   }
   const current=d.versions.find(x=>x.track===d.track)
   const online=current?.source||current?.engine.startsWith('openai')
-  return `${d.audit?auditBanner():online?info('转写时间为音频片段范围，请回听核实。'):''}
+  const gaps=d.rows.filter(r=>/^【第 \d+ 段待核，请回听原音】$/.test(r.text))
+  return `${gaps.length?info('草稿有 '+gaps.length+' 段未能识别。搜索“段待核”可定位原音并校订。'):''}
+    ${d.audit?auditBanner():online?info('转写时间为音频片段范围，请回听核实。'):''}
     <div class="readerbar">
       <label class="search grow">${icon('search',15)}<input id="find" type="search" aria-label="搜索逐字稿" placeholder="搜索原话" value="${esc(ui.find)}"></label>
       <select id="by" aria-label="筛选说话人">${option('','全部发言',ui.speaker)}

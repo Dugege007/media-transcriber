@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from support import Sandbox, core, jobs, tracks
 from video_learning import speakers
-from video_learning.desk import grouping, service
+from video_learning.desk import grouping, reconcile, service
 
 
 def bounds(low, high):
@@ -150,3 +150,87 @@ class Groups(Sandbox):
         self.assertEqual(detail["rows"][0]["end"],2)
         self.assertEqual(detail["labels"],{})
         self.assertEqual(len(detail["versions"]),2)
+
+    def start_merge(self,labels=None):
+        data=[("a",0,4),("b",3,6),("c",7,11),("a",12,16),("b",17,21)]
+        v,_=speakers.store(self.folder,[dict(speaker_id=k,start=a,end=b) for k,a,b in data],"test")
+        original=reconcile.draft(self.folder,[(0,2),(2,5),(7,10),(12,15),(17,20),(20,29)],
+                                 [dict(name=k,model=k) for k in "AB"],
+                                 [[k+str(i) for i in range(6)] for k in "AB"],v)
+        tid=original["track"]
+        _,track=tracks.load(self.folder,tid)
+        self.assertEqual(track["rows"][1]["speaker_issue"],"overlap")
+        self.assertEqual(track["rows"][-1]["speaker_issue"],"weak")
+        corrected=tracks.correct(self.folder,tid,[dict(line=1,before="A0",after="校订文字",basis="回听")])
+        tid=corrected["track"]
+        if labels:
+            _,md=tracks.load(self.folder,tid)
+            tid=tracks.register(self.folder,md["rows"],"labeled",parent=tid,diarization=v,
+                                labels=labels,speaker_notes=["原依据"])["track"]
+        self.app.catalog.attach(self.uid,tid)
+        self.app.catalog.note(self.uid,tid,3.8,"关于这句话")
+        return dict(uid=self.uid,tid=tid,rev=self.app.catalog.load()["rev"],version=v,source="a",target="b")
+
+    def test_merge_preserves_matrix_words_overlap_and_notes_and_switches_back(self):
+        args=self.start_merge({"a":dict(name="主持人",basis="介绍"),"c":dict(name="来宾",basis="介绍"),
+                               "b":dict(name="自动甲",automatic=True,basis="待核")})
+        before=self.app.detail(self.uid)
+        old=self.app.catalog.load()
+        files={p:core.fingerprint(p) for p in self.folder.rglob("*.json")}
+        plan=self.app.rpc("previewMerge",args)
+        self.assertEqual(plan["confirmed"],"主持人")
+        self.assertEqual((plan["affected"],plan["pending"],plan["overlaps"],plan["automatic"]),(3,1,1,1))
+        self.assertEqual(old,self.app.catalog.load())
+        self.assertEqual(files,{p:core.fingerprint(p) for p in self.folder.rglob("*.json")})
+        commit=dict(args,signature=plan["signature"])
+        with self.assertRaisesRegex(core.Problem,"确认"):
+            self.app.rpc("mergeGroups",commit)
+        with patch.object(tracks,"transcribe",side_effect=AssertionError),patch.object(
+                self.app.online,"execute",side_effect=AssertionError):
+            result=self.app.rpc("mergeGroups",dict(commit,confirm=True))
+        self.assertEqual(self.model.call_count,0)
+        after=self.app.detail(self.uid)
+        self.assertEqual(after["track"],result["track"])
+        self.assertEqual(before["audit"],after["audit"])
+        self.assertEqual(before["notes"],after["notes"])
+        self.assertEqual(old["people"],self.app.catalog.load()["people"])
+        self.assertEqual(after["labels"]["b"],before["labels"]["a"])
+        self.assertNotIn("a",after["labels"])
+        self.assertEqual(after["rows"][0]["text"],"校订文字")
+        self.assertEqual(after["rows"][1]["candidates"],["b"])
+        for old_row,new_row in zip(before["rows"],after["rows"]):
+            for k in ("start","end","text","speaker_issue"):
+                self.assertEqual(old_row.get(k),new_row.get(k))
+            self.assertNotIn("a",new_row.get("candidates",[]))
+        self.assertEqual(after["people"],["b","c"])
+        self.assertTrue(all(a>=12 for a,_ in after["clips"]["b"]))
+        g,=[g for g in after["groupings"] if g["active"]]
+        self.assertEqual(g["count"],2)
+        self.assertEqual(g["seconds"]["b"],14)
+        self.assertEqual(g["confirmed"],2)
+        exported=service.export(self.app.home,self.uid,result["track"],"srt")
+        self.assertIn("主持人（b） 校订文字",exported)
+        self.assertIn("重叠发言待核",exported)
+        self.assertIn("语音依据不足待核",exported)
+        self.assertNotIn("自动甲",exported)
+        self.assertTrue(all(core.fingerprint(p)==h for p,h in files.items()))
+        self.app.catalog.switch(self.uid,args["tid"],after["rev"])
+        restored=self.app.detail(self.uid)
+        for key in ("rows","clips","labels","notes","audit","people"):
+            self.assertEqual(restored[key],before[key])
+
+    def test_merge_rejects_cross_episode_self_scope_conflict_and_stale_preview(self):
+        args=self.start_merge({"a":dict(name="甲",person="p"),"b":dict(name="乙",person="q")})
+        for fields in ({},{"target":"a"},{"target":"not_present"},{"version":"a"*16},
+                       {"rev":None},{"uid":"c"*24}):
+            with self.assertRaises(core.Problem):
+                self.app.rpc("previewMerge",dict(args,**fields))
+        args["target"]="c"
+        plan=self.app.rpc("previewMerge",args)
+        commit=dict(args,signature=plan["signature"],confirm=True)
+        with self.assertRaisesRegex(core.Problem,"范围"):
+            self.app.rpc("mergeGroups",dict(commit,source="b"))
+        self.app.catalog.note(self.uid,args["tid"],0,"新修改")
+        with self.assertRaisesRegex(core.Problem,"更新"):
+            self.app.rpc("mergeGroups",commit)
+        self.assertEqual(self.app.detail(self.uid)["track"],args["tid"])
