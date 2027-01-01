@@ -11,7 +11,7 @@ from video_learning.desk import identity, learning, recording_notes, service
 
 
 def noise(seconds, seed=1, rate=16000):
-    return random.Random(seed).randbytes(int(2*seconds*rate))
+    return random.Random(seed).randbytes(2*round(seconds*rate))
 
 
 def audio(folder, raw, rate=16000):
@@ -145,3 +145,80 @@ class Decisions(LearningFixture):
         audio(self.dir,noise(46,seed=22))
         with self.assertRaisesRegex(core.Problem,"原音"):
             self.rpc("learnListen",dict(sample=saved["sample"]))
+
+
+class ExactAudio(LearningFixture):
+    def setUp(self):
+        super().setUp()
+        self.original(gap=False)
+        self.other = self.library/"items"/("b"*24)
+        core.save(self.other/"media.json",{"sha256":"b"*64})
+        self.fragment = self.raw[10*32000:round(25.559*16000)*2]
+
+    def find(self, raw=None):
+        if raw is not None:
+            audio(self.other,raw)
+        return learning.matches(self.cat,self.other)
+
+    def test_shifted_start_crosses_scan_blocks_and_no_assumed_origin(self):
+        sample = self.submit(auto=True)["sample"]
+        offset,_ = learning.learn_audio._anchor(self.fragment,2)
+        prefix = 524288-offset-32
+        with patch.object(learning.learn_audio,"SCAN_BYTES",131072):
+            hit, = self.find(noise(prefix/32000,2)+self.fragment+noise(7,3))
+            self.assertEqual((hit["start"],hit["stop"]),(prefix//2,(prefix+len(self.fragment))//2))
+            self.assertEqual((hit["kind"],hit["id"]),("prelude",sample))
+            self.assertEqual(self.find(self.fragment)[0]["start"],0)
+        # One sample changed outside the probe must invalidate the entire match.
+        self.assertFalse(self.find(self.fragment[:-2]+b"\x01\x01"))
+        self.assertFalse(self.find(self.fragment*2))
+        self.assertFalse(self.find(self.fragment+noise(.05)))
+        audio(self.other,self.fragment,8000)
+        self.assertFalse(self.find())
+
+    def test_consent_series_and_source_must_remain_valid(self):
+        series = self.cat.make_series("限定系列")["series"]
+        with self.cat.edit() as db:
+            db["episodes"][self.uid]["series"] = series
+        self.submit(auto=True,scope="series")
+        self.assertFalse(self.find(self.fragment))
+        with self.cat.edit() as db:
+            db["episodes"][self.other.name] = {"series":series}
+        self.assertTrue(self.find())
+        with self.cat.edit() as db:
+            db["learning"]["enabled"] = False
+        self.assertFalse(self.find())
+        with self.cat.edit() as db:
+            db["learning"]["enabled"] = True
+            db["episodes"][self.uid]["series"] = ""
+        self.assertFalse(self.find())
+        with self.cat.edit() as db:
+            db["episodes"][self.uid]["series"] = series
+        audio(self.dir,noise(46,22))
+        self.assertFalse(self.find())
+
+    def test_no_permission_no_reuse_and_conflicts_do_not_choose_a_winner(self):
+        sample = self.submit(auto=False)["sample"]
+        self.assertFalse(self.find(self.fragment))
+        with self.cat.edit() as db:
+            ref = db["learning"]["samples"][sample]
+            ref["auto"]=True
+            db["learning"]["samples"]["b"*18] = dict(ref,id="b"*18,kind="speech",text="有人说话",auto=False)
+        self.assertFalse(self.find())
+        with self.cat.edit() as db:
+            db["learning"]["samples"]["b"*18]["state"]="withdrawn"
+        self.assertTrue(self.find())
+        with self.cat.edit() as db:
+            db["learning"]["samples"][sample]["state"]="paused"
+        self.assertFalse(self.find())
+
+    def test_overlapping_samples_and_silent_or_short_cues(self):
+        sample = self.submit(auto=True)["sample"]
+        with self.cat.edit() as db:
+            ref = db["learning"]["samples"][sample]
+            db["learning"]["samples"]["b"*18] = dict(ref,id="b"*18,kind="speech",text="片中一句",
+                clip=learning.learn_audio.capture(self.dir,dict(start=14,end=17)))
+        self.assertFalse(self.find(self.fragment))
+        audio(self.dir,bytes(len(self.raw)))
+        self.submit(auto=True)
+        self.assertFalse(self.find(bytes(len(self.fragment))))

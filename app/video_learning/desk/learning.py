@@ -89,3 +89,17 @@ def listen(catalog, sample):
     except (OSError, KeyError, ValueError):
         raise Problem("无法核对样本原音，请检查源资料") from None
     return {k:item[k] for k in ("episode","start","end")}
+
+
+def eligible(db, uid):
+    data = library(db)
+    if not data["enabled"]:
+        return []
+    series = db["episodes"].get(uid,{}).get("series")
+    return [s for s in data["samples"].values() if s["state"]=="active" and
+            (not s["series"] or (s["series"]==series and series in db["series"]
+             and db["episodes"].get(s["episode"],{}).get("series")==series))]
+
+
+def matches(catalog, folder):
+    return learn_audio.match(catalog.home,folder,eligible(catalog.load(),folder.name))
