@@ -1,5 +1,6 @@
 """Episode-local voice groups. Keep inference, user constraints and confirmed people separate."""
 from collections import Counter
+import wave
 
 from .. import jobs, speakers, tracks
 from ..core import digest, encoded, require
@@ -69,6 +70,52 @@ def gallery(folder, versions, track=None):
         except (ValueError,OSError,KeyError,TypeError):
             result.append(dict(diarization=version,error="分段无法核验，请检查原始文件"))
     return result
+
+
+def _brief_spans(audio, turn):
+    """Find listening points only. A pause is not evidence of a change of identity."""
+    start,end = turn["start"],turn["end"]
+    if end-start<=6:
+        yield start,end,"turn"
+        return
+    rate = audio.getframerate()
+    step = rate//20
+    a,b = round(start*rate),min(round(end*rate),audio.getnframes())
+    if a>=b:
+        return
+    audio.setpos(a)
+    left,quiet = a,None
+    for point in range(a,b,step):
+        samples = memoryview(audio.readframes(min(step,b-point))).cast("h")[::8]
+        if not samples:
+            break
+        if sum(map(abs,samples))<110*len(samples):
+            if quiet is None:
+                quiet = point
+        else:
+            if quiet is not None and point-quiet>=rate*.5:
+                if .4*rate<=quiet-left<=6*rate:
+                    yield left/rate,quiet/rate,"pause"
+                left = point
+            quiet = None
+    right = b if quiet is None else quiet
+    if left>a and .4*rate<=right-left<=6*rate:
+        yield left/rate,right/rate,"pause"
+
+
+def brief_speech(home, uid, version):
+    """On-demand, local preview. Do not change groups or send these clips to enrollment."""
+    folder = jobs.directory(home,uid)
+    data = speakers.load(folder,version)
+    path,_ = jobs.sound(folder)
+    result = []
+    with wave.open(str(path),"rb") as audio:
+        require(audio.getnchannels()==1 and audio.getsampwidth()==2 and audio.getframerate()>=8000,
+                "请先核对本期音轨格式")
+        for turn in data["turns"]:
+            for start,end,kind in _brief_spans(audio,turn):
+                result.append(dict(sid=turn["speaker_id"],start=round(start,3),end=round(end,3),kind=kind))
+    return sorted(result,key=lambda r:(r["kind"]!="pause",r["start"]))
 
 
 def _turns(data, source, target):

@@ -364,6 +364,7 @@ class Workspace:
                    "note": c.note, "position": c.position, "match": c.match, "label": c.label,
                    "manage": c.manage, "switch": c.switch, "correct": c.correct,
                    "previewMerge":lambda **kw:grouping.preview_merge(c,**kw),
+                   "briefSpeech":lambda uid,version:grouping.brief_speech(self.home,uid,version),
                    "mergeGroups":lambda **kw:grouping.commit_merge(c,**kw),
                    "importText": self.import_text, "preview": self.preview, "local": self.local,
                    "saveProfile": self.online.vault.put, "changeProfile": self.online.change,

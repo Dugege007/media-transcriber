@@ -245,4 +245,8 @@ class LateOverrun(Sandbox):
         r=tracks.load(self.folder,other["track"])[1]["rows"][117]
         self.assertIn("第 118 段待核",r["text"])
         self.assertEqual(r["start"],4639.188)
+        aligned=speakers.annotate(self.folder,other["track"],self.version)
+        gap=tracks.load(self.folder,aligned["track"])[1]["rows"][117]
+        self.assertNotIn("speaker_id",gap)
+        self.assertEqual(gap["speaker_issue"],"unmatched")
         self.assertEqual(app.recovery(job["id"]),before)

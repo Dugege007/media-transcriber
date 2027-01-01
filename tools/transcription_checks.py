@@ -108,6 +108,19 @@ def grouping_controls(page,app,folder,shots):
     assert app.tasks.list()[0]["state"]=="done",app.tasks.list()[0]
     show()
     original=app.detail(uid)
+    page.locator("#participants [data-op=groups]").click()
+    page.locator("#modal [data-op=briefSpeech]").click()
+    modal("核对短发言")
+    page.locator("#shortList [data-op=correct]").first.click()
+    page.locator("#correctSpeaker").select_option("S1")
+    page.fill("#basis","回听后核对临时嘉宾")
+    page.click("#accept")
+    page.locator('#modal').wait_for(state="hidden")
+    edited=app.detail(uid)
+    assert edited["rows"][0]["speaker_id"]=="S1"
+    assert edited["rows"][0]["text"]==original["rows"][0]["text"]
+    app.catalog.switch(uid,original["track"],edited["rev"])
+    show()
     for width in (1280,360):
         page.set_viewport_size({"width":width,"height":820})
         page.locator('[data-op=mergePreview]').click()
@@ -148,7 +161,7 @@ def verify(pw, home, shots, browser=None):
     config["ready"].update(speakers=True,ffmpeg=True)
     folder=episode(app,duration=960)
     def predict(path,count):
-        v,data=speakers.store(path,turns(count or 43,0 if count else 22),"fixture",settings=dict(count=count))
+        v,data=speakers.store(path,turns(count or 43,1 if count else 22),"fixture",settings=dict(count=count))
         return speakers.summary(v,data)
     predict(folder,0)
     services=app.online.settings()

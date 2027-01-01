@@ -234,3 +234,20 @@ class Groups(Sandbox):
         with self.assertRaisesRegex(core.Problem,"更新"):
             self.app.rpc("mergeGroups",commit)
         self.assertEqual(self.app.detail(self.uid)["track"],args["tid"])
+
+    def test_pause_concealing_a_short_guest_can_be_heard_without_inference(self):
+        # A single long group can contain two voices. Mark the listening window, never guess a name.
+        with wave.open(str(self.folder/"audio.wav"),"wb") as out:
+            out.setparams((1,2,16000,0,"NONE",""))
+            for seconds,level in [(9,500),(1,0),(3,600),(17,0)]:
+                out.writeframes(level.to_bytes(2,"little")*(16000*seconds))
+        meta=core.read(self.folder/"audio.json")
+        core.save(self.folder/"audio.json",dict(meta,sha256=core.fingerprint(self.folder/"audio.wav")))
+        v,_=speakers.store(self.folder,[dict(start=0,end=13,speaker_id="A"),
+                                       dict(start=14,end=15,speaker_id="B")],"fixture")
+        original=self.app.catalog.load()
+        clips=self.app.rpc("briefSpeech",dict(uid=self.uid,version=v))
+        self.assertEqual(clips,[dict(start=10,end=13,sid="A",kind="pause"),
+                                dict(start=14,end=15,sid="B",kind="turn")])
+        self.assertEqual(self.app.catalog.load(),original)
+        self.assertEqual(self.calls,[])

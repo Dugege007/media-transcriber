@@ -10,7 +10,7 @@ function groupingSummary(g){
   return `<div class="stack tight wrap">
     <small>${esc(g.label)}${g.active?' · 当前稿':''}</small>
     <strong>${g.count} 个声音分组 · ${g.segments} 段发言</strong>
-    <small>${g.active?'手动确认 '+g.confirmed+' 人':'本版尚未核对身份'} · ${g.shortCount} 组累计不足 20 秒</small>
+    <small>${g.active?'手动确认 '+g.confirmed+' 人':'本版未关联当前稿'} · ${g.shortCount} 组累计不足 20 秒</small>
     ${g.notice?info(g.notice+'。短发言也可能来自嘉宾。'):''}</div>`
 }
 function groupPanel(){
@@ -37,7 +37,8 @@ handlers.groups=version=>{
   const g=items.find(x=>x.diarization===version)||selectedGroups()
   popup('声音分组与试听',`${field('分人版本',`<select id="groupVersion">${items.map(x=>option(x.diarization,groupLabel(x),g.diarization)).join('')}</select>`)}
     ${groupingSummary(g)}
-    <small>编号只在本期的这个版本内有效。点击时间试听，不会登记声音。</small>
+    <div class="between"><small>编号仅在此版有效。试听不会登记声音。</small>
+      ${linkBtn('briefSpeech','核对短发言',g.diarization)}</div>
     <audio id="sample" hidden controls></audio>
     ${Object.keys(g.seconds).sort().map(sid=>`<div class="paper stack tight">
       <div class="between"><strong class="wrap">${esc(g.active?who(sid):sid)}</strong>
@@ -45,6 +46,42 @@ handlers.groups=version=>{
       ${groupSamples(g,sid)}</div>`).join('')}
     ${items.length!==detail.groupings.length?info('有分段无法核验，已停用相应版本。'):''}`)
   $('#groupVersion').onchange=e=>handlers.groups(e.target.value)
+}
+handlers.briefSpeech=async version=>{
+  const g=detail.groupings.find(x=>x.diarization===version),uid=detail.id
+  say('正在本机查找短发言…')
+  const allClips=await api('briefSpeech',{uid,version})
+  if(!modal.open||detail?.id!==uid||$('#groupVersion')?.value!==version)return
+  const ids=[...new Set(allClips.map(x=>x.sid))].sort()
+  popup('核对短发言',`<div class="between"><b>${allClips.length} 处可回听</b>
+    ${linkBtn('groups','返回分组',version)}</div>
+    <small>列出 6 秒以内的发言，以及长段中由停顿隔开的短句。短句可能来自临时嘉宾，也可能是同一人换气。试听含前后各 1 秒。</small>
+    <div class="between">
+      <select id="briefFilter" aria-label="筛选分组">${option('','全部分组')}${ids.map(id=>option(id,id)).join('')}</select>
+      ${check('pauseOnly','只看组内停顿')}</div>
+    <audio id="sample" hidden controls></audio>
+    <div id="shortList" class="stack tight"></div><div class="between" id="shortPages"></div>`)
+  function drawPage(offset){
+    const pageSize=30
+    const sid=$('#briefFilter').value,pauses=$('#pauseOnly').checked
+    const clips=allClips.filter(x=>(!sid||x.sid===sid)&&(!pauses||x.kind==='pause'))
+    $('#sample').pause()
+    $('#shortList').innerHTML=clips.slice(offset,offset+pageSize).map(x=>{
+      const id=[uid,Math.max(0,x.start-1),Math.min(detail.duration,x.end+1)].join(',')
+      const rows=g.active?detail.rows.filter(r=>r.start<x.end&&r.end>x.start):[]
+      return `<div class="paper stack tight"><div class="between">
+        <b>${esc(x.sid)} · ${x.kind==='pause'?'组内停顿':'短发言'}</b>
+        ${btn('listen',time(x.start)+' – '+time(x.end),'play','tiny',id)}</div>
+        <div class="actions">${rows.map(r=>linkBtn('correct','校对第 '+r.line+' 行',r.line)).join('')}</div></div>`
+    }).join('')||info('没有找到符合条件的短发言。仍可在分组中试听各段。',true)
+    $('#shortPages').innerHTML=(offset?'<button type="button" class="textbtn" id="briefPrev">上一页</button>':'')+
+      (offset+pageSize<clips.length?'<button type="button" class="textbtn" id="briefNext">下一页</button>':'')
+    if($('#briefPrev'))$('#briefPrev').onclick=()=>drawPage(offset-pageSize)
+    if($('#briefNext'))$('#briefNext').onclick=()=>drawPage(offset+pageSize)
+    modal.scrollTop=0
+  }
+  $('#briefFilter').onchange=$('#pauseOnly').onchange=()=>drawPage(0)
+  drawPage(0)
 }
 handlers.mergePreview=()=>{
   const g=selectedGroups(),ids=Object.keys(g.seconds).sort()

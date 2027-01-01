@@ -230,6 +230,10 @@ handlers.follow=()=>{
 }
 handlers.correct=id=>{
   const row=detail.rows.find(r=>r.line===+id)
+  const inUse=new Set([...detail.people,...Object.keys(selectedGroups()?.seconds||{})])
+  let number=1
+  while(inUse.has('S'+number))number++
+  const extra='S'+number
   const base=baseFields()
   $('#player').pause()
   const audit=detail.audit, needsCheck=audit&&!audit.reviewed.includes(+id)
@@ -237,7 +241,7 @@ handlers.correct=id=>{
     <small>${esc(row.speaker_label)}</small></div><audio id="sample" controls hidden></audio>
     ${audit?candidateView(row):''}
     ${field('原话',`<textarea id="after" rows="4" required maxlength="6000">${esc(row.text)}</textarea>`)}
-    ${detail.people.length?field('发言人',`<select id="correctSpeaker">${row.speaker_id?'':option('','保留待核状态')}${detail.people.map(s=>option(s,who(s),row.speaker_id)).join('')}</select>`):''}
+    ${detail.people.length?field('发言人',`<select id="correctSpeaker">${row.speaker_id?'':option('','保留待核状态')}${detail.people.map(s=>option(s,who(s),row.speaker_id)).join('')}${option(extra,'另用新编号 '+extra+'（仅本行）')}</select>`,'发言人校订仅影响本行，原音轨分组和声音档案保持不变。'):''}
     ${field('校对依据','<input id="basis" required maxlength="320" placeholder="例如，回听后确认是第二位主持人">')}`,needsCheck?'确认本段':'另存校对版',async()=>{
       await api('correct',{...base,line:+id,confirm:!!needsCheck,before:row.text,after:$('#after').value,
         sid:$('#correctSpeaker')?.value||'',basis:$('#basis').value})

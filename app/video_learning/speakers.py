@@ -223,6 +223,9 @@ def assign(rows, turns):
             index += 1
         active = [t for t in active if t["end"] > start]
         row = {k: original[k] for k in ("start", "end", "text")}
+        if re.fullmatch(r"【第 \d+ 段待核，请回听原音】",row["text"]):
+            yield dict(row,speaker_issue="unmatched",candidates=[])
+            continue
         scores = Counter()
         windows = []
         for t in active:
