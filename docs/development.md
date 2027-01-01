@@ -41,15 +41,26 @@ python -B -X utf8 app/studio.py --isolated batch "圆桌" --preview --speakers 4
 
 `rpc tasks` 仍按执行倒序返回独立编号。工作台用 `parentTask` 关联前一次执行，`attemptKind` 为 `resume`（续转）、`part`（单段补转）或 `retry`（录后重试）时在原卡片展示最新进度。`pendingCount` 记录本次交付时的待核数，`currentPending` 反映当前选用的关联稿件。`ordinary`（另开普通转写）和 `draft`（另存草稿）单独展示。0.7.0 的关联记录按当时的固定标题前缀区分，缺少关联编号时保留独立卡片。
 
+### 本地校对学习库
+
+工作台通过 `desk/learning.py` 与 `Catalog.edit` 读写可选的 `learning` 索引。未启用的旧库可直接读取。人工确认使用服务端原行，校验当前版本和原文，并保留原音校验值及采样区间。`sounds.py` 区分人声、混合声和无对白事件，导入字幕不能指定已学来源。词条、校对音频与人物声纹分别管理。
+
+- `learn_audio.py` 用非静音字节定位，按完整 PCM 摘要确认，排除多处命中、重叠和冲突。`fragments.Plan.overlay` 只在本机单路叠加已核片段。未改变的切点使用原缓存，其他区间以原计划、起点和终点单独建键。学习结果不写入模型缓存。恢复签名覆盖命中内容和样本编号，写稿与登记使用记录时复查权限。外部连接的批处理、多路和在线请求不走此路径。
+- `learn_hints.py` 按需对比相同采样格式、时长接近的候选，优先完整相同的样本，再按更新时间检查，最多比较 24 条并展示 3 条。用短窗相关性和音量变化给出试听提示。`learn_terms.py` 按系列和已手工确认的发言人筛选词条。两种建议都需要人工保存。
+- `learn_backup.py` 只接受版本匹配、本机来源可核实的 JSON，导入不覆盖本机决定。摘要用于检测文件损坏，不能证明文件来自可信人员。学习库接口仅供本机工作台，外部连接不能访问样本记录和原音引用。
+
 ## 测试与自检
 
 ```powershell
 python -B -X utf8 -m unittest discover -s tests
 python -B -X utf8 tools/smoke.py
 python -B -X utf8 tools/transcription_checks.py --browser "本机 Chromium 可执行文件"
+python -B -X utf8 tools/learning_checks.py --browser "本机 Chromium 可执行文件"
 ```
 
 测试使用临时目录、合成素材和模拟服务。媒体集成测试需要 FFmpeg 与 FFprobe，可将它们加入 PATH，或设置 `VIDEO_LEARNING_TOOLS` 指向包含两个程序的目录。缺少工具时对应测试会跳过。
+
+学习库浏览器检查需要 Python Playwright。使用三个本机隔离样例，验证 360 和 1280 像素下的收录、试听、词条、精确复用、反馈、撤回与备份。可用 `--screens` 保存界面截图。模型调用使用替身，结果不代表模型识别准确率。
 
 ### 网页音轨和单标签录音
 
