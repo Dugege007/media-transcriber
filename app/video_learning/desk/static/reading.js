@@ -23,6 +23,16 @@ handlers.seek=value=>seek(value)
 function bindPlayer(){
   const el=$('#player')
   progressTick=0
+  // Use the media clock even between timeupdate events, including at changed speeds.
+  let frame=0
+  function syncPlayback(){
+    if(!el.isConnected||!ui.syncText)return
+    ui.syncText(el.currentTime)
+    if(!el.paused&&!el.ended&&!frame){
+      frame=requestAnimationFrame(()=>{frame=0;syncPlayback()})
+    }
+  }
+  el.onplaying=el.onseeked=syncPlayback
   el.onloadedmetadata=()=>{
     const at=ui.at??detail.position
     if(at && (ui.at!==null || at<detail.duration-2))el.currentTime=Math.min(at,detail.duration)
@@ -30,13 +40,13 @@ function bindPlayer(){
   }
   el.ontimeupdate=()=>{
     if(!el.isConnected)return
-    ui.syncText?.(el.currentTime)
+    syncPlayback()
     if(!el.paused && Date.now()-progressTick>10000) {
       progressTick=Date.now()
       saveProgress()
     }
   }
-  el.onpause=()=>{if(el.isConnected)saveProgress()}
+  el.onpause=()=>{if(el.isConnected){syncPlayback();saveProgress()}}
   el.onerror=()=>{if(el.isConnected)$('#unsupported').hidden=false}
   $('#speed').onchange=e=>{el.playbackRate=Number(e.target.value);localStorage.setItem('speed',e.target.value)}
   el.src=fileUrl(detail.id,detail.preview?'preview':'media')
@@ -156,14 +166,10 @@ function readingControls(){
       ${pending?option('?','归属待核 · '+pending,ui.speaker):''}
       ${people.map(s=>option(s,preview?'预览 · '+s:who(s),ui.speaker)).join('')}</select>
       ${btn('follow','回到播放位置','sound','tiny pale')}</div>
-    <div class="readingProgress">
-      <div class="between"><small><span class="hide-sm">阅读进度　</span><span id="lineCount"></span></small>
+    <div class="lineTools">
+      <div class="between">
+        <div class="row"><small id="lineCount"></small>${linkBtn('firstLine','开头')}${linkBtn('lastLine','结尾')}</div>
         <label class="check caps"><input type="checkbox" id="follow" ${ui.follow?'checked':''}>跟随播放</label></div>
-      <div class="lineRange">
-        ${linkBtn('firstLine','开头')}
-        <input id="lineProgress" type="range" min="1" step="1" aria-label="逐字稿阅读进度" aria-controls="lines" title="拖动浏览逐字稿，不改变播放位置">
-        ${linkBtn('lastLine','结尾')}
-      </div>
       ${preview?`<small>说话人编号仅供预览，未写入当前稿。${linkBtn('groups','试听分组',preview.diarization)}</small>`:''}
     </div>
     <div class="scroll" id="lines" tabindex="0" role="region" aria-label="逐字稿正文"></div>`
@@ -226,16 +232,13 @@ function atOrBefore(items,position,key){
   return lo-1
 }
 function transcriptList(list,rows){
-  const range=$('#lineProgress'),count=$('#lineCount'),n=rows.length
+  const count=$('#lineCount'),n=rows.length
   const first=$('[data-op=firstLine]'),last=$('[data-op=lastLine]')
-  range.max=Math.max(1,n)
-  range.value=1
-  range.disabled=first.disabled=last.disabled=n<2
-  list.onscroll=range.oninput=first.onclick=last.onclick=null
+  first.disabled=last.disabled=n<2
+  list.onscroll=first.onclick=last.onclick=null
   list.replaceChildren()
   if(!n){
     count.textContent='0 行'
-    range.removeAttribute('aria-valuetext')
     list.innerHTML=empty('search','此范围没有原话','调整筛选或搜索内容。')
     return null
   }
@@ -251,6 +254,15 @@ function transcriptList(list,rows){
   }
   let center=-1,expectedTop=0,playing=-1
   const node=i=>i<0?null:document.getElementById('line'+rows[i].line)
+  const bar=document.createElement('progress')
+  bar.className='sentenceProgress'
+  bar.setAttribute('aria-label','本句播放进度')
+  function markPlaying(){
+    const row=node(playing)
+    if(!row){bar.remove();return}
+    row.classList.add('current')
+    if(bar.parentElement!==row)row.append(bar)
+  }
   function mount(index){
     if(center===index)return
     center=index
@@ -268,14 +280,12 @@ function transcriptList(list,rows){
       block.style.height=''
       mounted.add(i)
     }
-    node(playing)?.classList.add('current')
+    markPlaying()
   }
-  function progress(i){
+  function showPosition(i){
     const r=rows[i]
     ui.readLine=r.line
-    range.value=i+1
     count.textContent=`${i+1} / ${n} ${n===detail.rows.length?'行':'条结果'} · ${time(r.start)}`
-    range.setAttribute('aria-valuetext',count.textContent)
   }
   function reveal(i,manual=false){
     if(manual)stopFollowing()
@@ -287,9 +297,8 @@ function transcriptList(list,rows){
       list.scrollTop=top-(manual?0:list.clientHeight*.27)
     }
     expectedTop=list.scrollTop
-    progress(i)
+    showPosition(i)
   }
-  range.oninput=()=>reveal(+range.value-1,true)
   first.onclick=()=>reveal(0,true)
   last.onclick=()=>reveal(n-1,true)
   list.onscroll=()=>{
@@ -305,19 +314,23 @@ function transcriptList(list,rows){
     list.scrollTop=bottom?list.scrollHeight:block.offsetTop+fraction*block.offsetHeight
     expectedTop=list.scrollTop
     const line=atOrBefore(block.children,expectedTop+1,r=>r.offsetTop)
-    progress(bottom?n-1:index*size+Math.max(0,line))
+    showPosition(bottom?n-1:index*size+Math.max(0,line))
   }
   if(!ui.follow)reveal(Math.max(0,atOrBefore(rows,ui.readLine,r=>r.line)),true)
   let preceding=-2
   return (at,force=false)=>{
     const i=atOrBefore(rows,at,r=>r.start)
     const active=i>=0&&at<rows[i].end?i:-1
+    if(active>=0){
+      const {start,end}=rows[active]
+      bar.value=(at-start)/(end-start)
+    }
     if(!force && i===preceding && active===playing)return
     preceding=i
     node(playing)?.classList.remove('current')
     playing=active
     if(ui.follow)reveal(Math.max(0,i))
-    node(playing)?.classList.add('current')
+    markPlaying()
   }
 }
 handlers.follow=()=>{

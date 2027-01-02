@@ -206,15 +206,15 @@ legend{margin:0;padding-bottom:8px;font-weight:600}
 #reader{display:flex;flex-direction:column;min-height:0;gap:13px;flex:1}
 .scroll{min-height:0;overflow:auto;flex:1;scrollbar-width:thin;scrollbar-color:#c3d3ce transparent}
 #lines{position:relative;overflow-anchor:none}
-.readingProgress{font-variant-numeric:tabular-nums}
-.readingProgress .check{flex:none}
-.readingProgress>small{display:block;font-size:12px}
-.lineRange{display:flex;align-items:center;gap:10px;margin-top:2px}
-.lineRange .textbtn{padding-inline:0}
-#lineProgress{flex:1;min-width:0;margin:0;height:24px;cursor:pointer}
-#lineProgress:disabled{cursor:default}
+.lineTools{font-variant-numeric:tabular-nums}
+.lineTools .check,.lineTools .textbtn{flex:none}
+.lineTools>small{display:block;font-size:12px}
 .entry{display:flex;align-items:flex-start;gap:9px;border-radius:11px;padding:13px 10px;border-left:3px solid transparent;line-height:1.8}
-.entry.current{background:#eaf6ef;border-color:#217d69}
+.entry.current{position:relative;background:#eaf6ef;border-color:#217d69}
+.sentenceProgress{position:absolute;left:10px;bottom:0;width:calc(100% - 20px);height:4px;appearance:none;border:0;border-radius:4px;overflow:hidden;background:#cde4dc;pointer-events:none}
+.sentenceProgress::-webkit-progress-bar{background:#cde4dc}
+.sentenceProgress::-webkit-progress-value{background:var(--accent);border-radius:4px}
+.sentenceProgress::-moz-progress-bar{background:var(--accent);border-radius:4px}
 .entry.targetLine:not(.current){background:#f2f6f4;border-color:#88aaa2}
 .entry:hover{background:#f2f6f4}
 .entry mark{background:#ffe2a1;color:inherit}
@@ -293,7 +293,7 @@ details[open] summary{margin-bottom:9px}
  .seg button{padding:4px 10px}
  .readerbar{flex-wrap:wrap;justify-content:space-between}.readerbar .search{flex-basis:100%}
  .readerbar select{max-width:50%}
- .readingProgress .between{gap:5px}#lineCount{font-size:12px}
+ .lineTools .between,.lineTools .row{gap:5px}#lineCount{font-size:12px}
  .card .album{height:106px}.item{padding:12px;gap:10px}
  .item .album{width:46px;height:48px}
  .dialogfoot{flex-wrap:wrap}.actions{gap:6px}

@@ -327,14 +327,35 @@ def reading_controls(page,app,shots):
     # A plain transcript and one independent set of turns. Only line 3 has overlapping speech.
     rows=[dict(start=i/2,end=(i+1)/2,text=("圆桌讨论" if i in (0,1804) else "合成发言")+f"第 {i+1} 句。")
           for i in range(1865)]
+    rows[1804]["end"]=902.25  # Silence before line 1806.
     tid=tracks.register(folder,rows,"fixture")["track"]
     app.catalog.attach(uid,tid)
     voices=[dict(start=i,end=min(i+2,933),speaker_id="S01" if i%4==0 else "S02") for i in range(0,933,2)]
     voices.append(dict(start=1,end=1.5,speaker_id="S02"))
     speakers.store(folder,voices,"fixture")
     assert app.detail(uid)["speakerPreview"]
-    progress=page.locator("#lineProgress")
+    player=page.locator("#player")
     entries=page.locator("#lines .entry")
+    progress=page.locator("#lines progress.sentenceProgress")
+
+    def position():
+        return int(page.inner_text("#lineCount").split()[0])
+
+    def paused_seek(seconds):
+        assert player.evaluate("""(el,at)=>new Promise(resolve=>{
+            el.addEventListener('seeked',()=>resolve(el.paused),{once:true})
+            el.currentTime=at
+        })""",seconds)
+
+    def sentence(line,fraction):
+        assert progress.count()==1
+        assert progress.evaluate("""(bar,[line,fraction])=>{
+            const row=bar.closest('.entry.current')
+            if(row?.id!=='line'+line || bar.max!==1 || Math.abs(bar.position-fraction)>.001)return false
+            const box=bar.getBoundingClientRect(),frame=row.getBoundingClientRect()
+            return box.width>0 && box.height>0 && box.left>=frame.left && box.right<=frame.right &&
+                Math.abs(box.bottom-frame.bottom)<=2
+        }""",[line,fraction]),(line,fraction)
 
     def in_view(line):
         page.wait_for_function("""id=>{
@@ -350,8 +371,9 @@ def reading_controls(page,app,shots):
         page.evaluate("uid=>openView('detail',{uid,at:901.75})",uid)
         page.locator("#line1804.current").wait_for()
         in_view(1804)
-        assert page.is_checked("#follow") and progress.get_attribute("max")=="1865"
-        assert "15:01" in page.inner_text("#lineCount")
+        assert page.is_checked("#follow") and not page.locator("#reader input[type=range], #lineProgress").count()
+        assert "1804 / 1865 行 · 15:01" in page.inner_text("#lineCount")
+        sentence(1804,.5)
         assert "S01" in page.inner_text("#line1804 .role") and "预览" in page.inner_text("#line1804")
         assert "S02" in page.inner_text("#line1805 .role")
         assert page.locator("body").evaluate("e=>e.scrollWidth<=innerWidth")
@@ -359,40 +381,39 @@ def reading_controls(page,app,shots):
         if shots:
             page.locator(".transcript").screenshot(path=shots/f"长逐字稿-{width}.png",animations="disabled")
 
+        paused_seek(901.875)
+        sentence(1804,.75)
+        paused_seek(902)
+        sentence(1805,0)
+        paused_seek(902.375)
+        assert not progress.count() and not page.locator("#lines .current").count()
+        paused_seek(901.75)
+        sentence(1804,.5)
         page.locator("#lines").hover()
         page.mouse.wheel(0,-700)
-        page.wait_for_function("()=>Number(document.querySelector('#lineProgress').value)<1801")
+        page.wait_for_function("()=>parseInt(document.querySelector('#lineCount').textContent)<1801")
         assert not page.is_checked("#follow")
         page.mouse.wheel(0,-5600)
-        page.wait_for_function("()=>Number(document.querySelector('#lineProgress').value)<1740")
-        earlier=int(progress.input_value())
+        page.wait_for_function("()=>parseInt(document.querySelector('#lineCount').textContent)<1740")
+        earlier=position()
         in_view(earlier)
         page.click('[data-op=pane][data-id=notes]')
         page.click('[data-op=pane][data-id=text]')
         in_view(earlier)
-        assert int(progress.input_value())==earlier and not page.is_checked("#follow")
-        progress.scroll_into_view_if_needed()
-        box=progress.bounding_box()
-        y=box["y"]+box["height"]/2
-        page.mouse.move(box["x"]+box["width"]-5,y)
-        page.mouse.down()
-        page.mouse.move(box["x"]+box["width"]/2,y,steps=5)
-        page.mouse.up()
-        midpoint=int(progress.input_value())
-        assert 900<midpoint<970
-        in_view(midpoint)
+        assert position()==earlier and not page.is_checked("#follow")
         page.click("[data-op=firstLine]")
         in_view(1)
+        assert position()==1 and not progress.count()
         page.click("[data-op=lastLine]")
         in_view(1865)
-        assert page.locator("#player").evaluate("e=>e.paused && e.currentTime===901.75")
+        assert position()==1865 and player.evaluate("e=>e.paused && e.currentTime===901.75")
 
         page.fill("#find","圆桌讨论")
-        assert progress.get_attribute("max")=="2" and entries.count()==2
+        assert "1 / 2 条结果" in page.inner_text("#lineCount") and entries.count()==2
         page.select_option("#by","S01")
         assert entries.count()==1 and page.inner_text("#line1 mark")=="圆桌讨论"
         page.fill("#find","没有这句话")
-        assert not entries.count() and progress.is_disabled()
+        assert not entries.count() and not progress.count() and page.inner_text("#lineCount")=="0 行"
         page.fill("#find","")
         page.select_option("#by","?")
         assert entries.count()==1 and "待核" in page.inner_text("#line3")
@@ -400,16 +421,17 @@ def reading_controls(page,app,shots):
         assert page.input_value("#by")=="" and page.is_checked("#follow")
         page.locator("#line1804.current").wait_for()
         in_view(1804)
+        sentence(1804,.5)
         page.click("[data-op=firstLine]")
         page.locator("#line1 .word").click()
         page.wait_for_function("()=>document.querySelector('#player').currentTime<5")
         page.click("[data-op=lastLine]")
         page.wait_for_function("()=>document.querySelector('#player').currentTime>1")
-        assert progress.input_value()=="1865" and not page.is_checked("#follow")
+        assert position()==1865 and not page.is_checked("#follow")
         page.evaluate("document.querySelector('#player').pause()")
         page.check("#follow")
         page.locator("#lines .current").wait_for()
-        assert int(progress.input_value())<20
+        assert position()<20 and progress.count()==1
     assert tracks.load(folder,tid)[1]["rows"]==rows
 
 

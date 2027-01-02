@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "音视频转写助手 · 网页音轨",
   "description": "整理小宇宙音频并按播客和单集命名，选择允许下载的独立音轨，或经确认录制一个标签页的声音。不读取登录信息。",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "minimum_chrome_version": "116",
   "permissions": ["activeTab", "scripting", "tabCapture", "offscreen"],
   "optional_permissions": ["webRequest", "downloads"],
