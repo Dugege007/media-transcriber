@@ -434,6 +434,34 @@ def reading_controls(page,app,shots):
         assert position()<20 and progress.count()==1
     assert tracks.load(folder,tid)[1]["rows"]==rows
 
+    # Named and anonymous speakers share a text column. A wrapped sentence
+    # must keep its timestamp, speaker and edit button on the first line.
+    sample=[dict(start=i,end=i+1,text=text,speaker_id=sid) for i,(sid,text) in enumerate([
+        ("S1","第一次录节目是什么时候？"),("S2","去年秋天，当时我们还在学校。"),
+        ("S1","还记得那天聊了些什么吗？"),("S12","聊了几本喜欢的书。"*12)])]
+    named=tracks.register(folder,sample,"fixture",labels={"S1":dict(name="主持人",automatic=False)})
+    app.catalog.switch(uid,named["track"],app.detail(uid)["rev"])
+    for width in (1280,360):
+        page.set_viewport_size({"width":width,"height":820})
+        page.evaluate("uid=>openView('detail',{uid,at:1.5})",uid)
+        page.locator("#line2.current").wait_for()
+        sentence(2,.5)
+        layout=entries.evaluate_all("""rows=>rows.map(row=>{
+            const text=document.createRange()
+            text.selectNodeContents(row.querySelector('.word'))
+            const lines=text.getClientRects(), first=lines[0]
+            const center=box=>box.top+box.height/2
+            const offsets=['.time','.role','.tool'].map(s=>
+                Math.abs(center(row.querySelector(s).getBoundingClientRect())-center(first)))
+            return {x:first.left,offset:Math.max(...offsets),lines:lines.length}
+        })""")
+        assert len(layout)==4 and layout[-1]["lines"]>1
+        assert max(r["offset"] for r in layout)<=1,layout
+        assert max(r["x"] for r in layout)-min(r["x"] for r in layout)<=1,layout
+        assert page.locator("#lines").evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+        if shots:
+            page.locator(".transcript").screenshot(path=shots/f"逐字稿对齐-{width}.png",animations="disabled")
+
 
 def verify(pw, home, shots, browser=None):
     app = service.Workspace(home/"library",home/"settings",inherit=False)
