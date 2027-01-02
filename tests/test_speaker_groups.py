@@ -120,6 +120,59 @@ class Groups(Sandbox):
         self.assertEqual([ab[0] for ab in g["clips"]["S"]],[.22,12.22,24.22])
         self.assertEqual(self.app.catalog.load()["people"],{})
 
+    def test_unlinked_group_preview_is_read_only_and_keeps_uncertain_lines(self):
+        rows=[dict(start=0,end=1,text="开场"),dict(start=1,end=2,text="一起说话"),
+              dict(start=2,end=3,text="【歌曲前奏】",sound_kind="prelude"),
+              dict(start=3,end=4,text="回答"),dict(start=27,end=29,text="末尾")]
+        tid=tracks.register(self.folder,rows,"fixture")["track"]
+        self.app.catalog.attach(self.uid,tid)
+        before=self.app.detail(self.uid)
+        self.assertNotIn("speakerPreview",before)
+        turns=[dict(start=i*2,end=i*2+2,speaker_id=f"S{i+1}") for i in range(10)]
+        turns.append(dict(start=1,end=2,speaker_id="S2"))
+        version,_=speakers.store(self.folder,turns,"fixture")
+        db=self.app.catalog.load()
+        files={p:core.fingerprint(p) for p in self.folder.rglob("*.json")}
+        detail=self.app.detail(self.uid)
+        self.assertTrue(detail["groupings"][0]["suspect"])
+        self.assertEqual(detail["speakerPreview"],dict(diarization=version,rows={
+            "1":dict(speaker_id="S1"),
+            "2":dict(speaker_issue="overlap",speaker_label="重叠发言待核"),
+            "4":dict(speaker_id="S2"),
+            "5":dict(speaker_issue="unmatched",speaker_label="发言人待核")}))
+        for field in ("track","rows","people","labels","clips","pending","versions"):
+            self.assertEqual(detail[field],before[field])
+        for fmt in ("srt","md"):
+            exported=service.export(self.app.home,self.uid,tid,fmt)
+            self.assertNotIn("S1",exported)
+            self.assertNotIn("重叠发言待核",exported)
+        self.assertEqual(self.calls,[])
+        self.assertEqual(db,self.app.catalog.load())
+        self.assertEqual(files,{p:core.fingerprint(p) for p in self.folder.rglob("*.json")})
+        speakers.store(self.folder,turns[:2],"fixture")
+        self.assertNotIn("speakerPreview",self.app.detail(self.uid))
+
+    def test_preview_never_replaces_existing_assignments_or_pending_decisions(self):
+        version,_=speakers.store(self.folder,turns(2,2),"fixture")
+        self.assertNotIn("speakerPreview",self.app.detail(self.uid))
+        row=dict(start=0,end=1,text="开场")
+        for fields,metadata in [({"speaker_id":"嘉宾"},{}),({"speaker_issue":"unmatched"},{}),
+                                ({},{"labels":{"S01":{"name":"小张"}}}),({},{"diarization":version}),
+                                ({"sound_kind":"silence","text":"【静音】"},{})]:
+            with self.subTest(fields=fields,metadata=metadata):
+                tid=tracks.register(self.folder,[dict(row,**fields)],"fixture",**metadata)["track"]
+                self.app.catalog.switch(self.uid,tid,self.app.catalog.load()["rev"])
+                self.assertNotIn("speakerPreview",self.app.detail(self.uid))
+
+    def test_preview_requires_valid_multiple_speakers_without_count_mismatch(self):
+        self.app.import_text(self.uid,"1\n00:00.000 --> 00:01.000\n原话\n")
+        version,_=speakers.store(self.folder,turns(2,2),"fixture",settings=dict(count=3))
+        self.assertNotIn("speakerPreview",self.app.detail(self.uid))
+        core.save(self.folder/"diarizations"/(version+".json"),{})
+        self.assertNotIn("speakerPreview",self.app.detail(self.uid))
+        speakers.store(self.folder,turns(1),"fixture")
+        self.assertNotIn("speakerPreview",self.app.detail(self.uid))
+
     def run_align(self,tid,low,high):
         with patch.object(tracks,"transcribe",side_effect=AssertionError) as local,patch.object(
                 self.app.online,"execute",side_effect=AssertionError) as online:

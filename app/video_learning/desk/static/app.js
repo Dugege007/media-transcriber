@@ -172,7 +172,7 @@ async function openView(view,options={},navigation='push') {
   }
   if(!renderers[view]) view='library'
   saveProgress()
-  Object.assign(ui,{view,query:'',series:'',kind:'all',pane:'text',find:'',speaker:'',follow:true,at:null},options)
+  Object.assign(ui,{view,query:'',series:'',kind:'all',pane:'text',find:'',speaker:'',follow:true,at:null,readLine:1,syncText:null},options)
   const entry={view,options}
   if(navigation==='push') history.pushState(entry,'','/')
   if(navigation==='replace') history.replaceState(entry,'','/')
@@ -198,7 +198,6 @@ async function updated(message) {
     if(seq!==revision)return
     detail=data
     ui.at=oldPos??null
-    if(ui.speaker && ui.speaker!=='?' && !data.people.includes(ui.speaker)) ui.speaker=''
   }
   if(ui.view==='learning'){
     const data=await api('learning')

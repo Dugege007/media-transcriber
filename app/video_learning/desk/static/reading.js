@@ -1,8 +1,7 @@
 'use strict'
 // Playback lives outside the tab content. Scrolling a long transcript or saving a note
-// never recreates the media element. Keep at most one page of lines in the DOM.
-const pageSize=90
-let offset=0,lastLine=-1,visibleRows=[],progressTick=0
+// never recreates the media element.
+let progressTick=0
 function saveProgress(keepalive=false) {
   const player=$('#player')
   if(!player||!player.dataset.uid||!player.readyState||closing)return
@@ -31,7 +30,7 @@ function bindPlayer(){
   }
   el.ontimeupdate=()=>{
     if(!el.isConnected)return
-    if(ui.pane==='text') followLine(el.currentTime)
+    ui.syncText?.(el.currentTime)
     if(!el.paused && Date.now()-progressTick>10000) {
       progressTick=Date.now()
       saveProgress()
@@ -56,7 +55,6 @@ function playerView() {
 }
 renderers.detail=()=>{
   const d=detail
-  offset=0;lastLine=-1
   page.innerHTML=`<div class="between" style="margin-bottom:12px">
     <div class="row">${tool('return','返回资料库','back')}
     ${d.series?linkBtn('collection',seriesName(d.series),d.series):linkBtn('editItem','选择系列')}
@@ -124,12 +122,14 @@ handlers.subtitle=()=>{
 handlers.pane=value=>{ui.pane=value;reader()}
 function reader(){
   const d=detail
+  ui.syncText=null
   if(ui.pane==='audit'&&!d.audit)ui.pane='text'
   $('#reader').innerHTML=tabs('pane',{text:d.audit?.complete?'订正稿':'逐字稿',...(d.audit?{audit:'全文审校'}:{}),notes:'笔记 · '+d.notes.length,versions:'版本 · '+d.versions.length,editions:'成果'},ui.pane)+
     (ui.pane==='text'?readingControls():ui.pane==='audit'?auditView():`<div class="scroll stack">${ui.pane==='notes'?notesView():ui.pane==='versions'?versionsView():editionsView()}</div>`)
   if(!$('#find'))return
-  $('#find').oninput=e=>{ui.find=e.target.value;filterRows()}
-  $('#by').onchange=e=>{ui.speaker=e.target.value;filterRows()}
+  $('#find').oninput=e=>{ui.find=e.target.value;filterRows(true)}
+  $('#by').onchange=e=>{ui.speaker=e.target.value;filterRows(true)}
+  $('#follow').onchange=e=>e.target.checked?handlers.follow():stopFollowing()
   filterRows()
 }
 function readingControls(){
@@ -143,27 +143,45 @@ function readingControls(){
   const current=d.versions.find(x=>x.track===d.track)
   const online=current?.source||current?.engine.startsWith('openai')
   const gaps=d.pendingParts||[]
+  const preview=d.speakerPreview
+  const hints=preview?Object.values(preview.rows):[]
+  const people=preview?[...new Set(hints.map(r=>r.speaker_id).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh',{numeric:true})):d.people
+  const pending=preview?hints.filter(r=>r.speaker_issue).length:d.pending
+  if(ui.speaker && !(ui.speaker==='?'?pending:people.includes(ui.speaker)))ui.speaker=''
   return `${gaps.length?`<div class="notice between"><b>${gaps.length} 段文字待核</b>${linkBtn('pendingParts','查看待核段')}</div>`:''}
     ${d.audit?auditBanner():online?info('转写时间为音频片段范围，请回听核实。'):''}
     <div class="readerbar">
       <label class="search grow">${icon('search',15)}<input id="find" type="search" aria-label="搜索逐字稿" placeholder="搜索原话" value="${esc(ui.find)}"></label>
       <select id="by" aria-label="筛选说话人">${option('','全部发言',ui.speaker)}
-      ${d.pending?option('?','归属待核 · '+d.pending,ui.speaker):''}
-      ${d.people.map(s=>option(s,who(s),ui.speaker)).join('')}</select>
-      ${tool('follow','回到播放位置','sound')}</div>
-    <div class="between"><small id="lineCount"></small>
-      <label class="check caps"><input type="checkbox" id="follow" ${ui.follow?'checked':''}>跟随播放</label></div>
-    <div class="scroll" id="lines"></div>
-    <div class="between" id="paginate" hidden></div>`
+      ${pending?option('?','归属待核 · '+pending,ui.speaker):''}
+      ${people.map(s=>option(s,preview?'预览 · '+s:who(s),ui.speaker)).join('')}</select>
+      ${btn('follow','回到播放位置','sound','tiny pale')}</div>
+    <div class="readingProgress">
+      <div class="between"><small><span class="hide-sm">阅读进度　</span><span id="lineCount"></span></small>
+        <label class="check caps"><input type="checkbox" id="follow" ${ui.follow?'checked':''}>跟随播放</label></div>
+      <div class="lineRange">
+        ${linkBtn('firstLine','开头')}
+        <input id="lineProgress" type="range" min="1" step="1" aria-label="逐字稿阅读进度" aria-controls="lines" title="拖动浏览逐字稿，不改变播放位置">
+        ${linkBtn('lastLine','结尾')}
+      </div>
+      ${preview?`<small>说话人编号仅供预览，未写入当前稿。${linkBtn('groups','试听分组',preview.diarization)}</small>`:''}
+    </div>
+    <div class="scroll" id="lines" tabindex="0" role="region" aria-label="逐字稿正文"></div>`
 }
-function filterRows(){
+function stopFollowing(){
+  ui.follow=false
+  $('#follow').checked=false
+}
+function attribution(r){
+  return detail.speakerPreview?.rows[r.line]||r
+}
+function filterRows(reset=false){
   const q=ui.find.trim()
-  visibleRows=detail.rows.filter(r=>(!q||includes(r.text,q))&&(!ui.speaker||(ui.speaker==='?'?r.speaker_issue:ui.speaker===r.speaker_id)))
-  offset=0
-  lastLine=-1
-  $('#follow').onchange=e=>{ui.follow=e.target.checked;if(ui.follow)handlers.follow()}
-  rowsPage()
-  if(ui.follow)followLine($('#player').currentTime)
+  if(reset){stopFollowing();ui.readLine=1}
+  const rows=detail.rows.filter(r=>(!q||includes(r.text,q))&&
+    (!ui.speaker||(ui.speaker==='?'?attribution(r).speaker_issue:ui.speaker===attribution(r).speaker_id)))
+  ui.syncText=transcriptList($('#lines'),rows)
+  ui.syncText?.($('#player').currentTime,true)
 }
 function highlight(s) {
   const q=ui.find.trim()
@@ -178,59 +196,135 @@ function highlight(s) {
   return result+esc(s.slice(pos))
 }
 function utterance(r){
-  const sid=r.speaker_id,label=detail.labels[sid]
-  const name=sid?`<button class="role" style="--tone:${tone(label?.person||sid)}" ${attr('label',sid)}>${esc(who(sid))}</button>`:
-    r.speaker_issue?`<button ${attr('correct',r.line)}>${pill(r.speaker_label||'归属待核','wait')}</button>`:''
+  const voice=attribution(r),sid=voice.speaker_id,label=detail.labels[sid]
+  let name=''
+  if(voice!==r){
+    name=sid?`<span class="role preview" style="--tone:${tone(sid)}">${esc(sid)} · 预览</span>`:
+      pill(voice.speaker_label||'归属待核','wait')
+  }else if(sid){
+    name=`<button class="role" style="--tone:${tone(label?.person||sid)}" ${attr('label',sid)}>${esc(who(sid))}</button>`
+  }else if(r.speaker_issue){
+    name=`<button ${attr('correct',r.line)}>${pill(r.speaker_label||'归属待核','wait')}</button>`
+  }
   return `<article class="entry" id="line${r.line}">
     <button class="time" ${attr('seek',r.start)}>${time(r.start)}</button>
-    <div class="grow">${name}${label?.automatic?' '+pill('自动','neutral'):''}
+    <div class="grow speechText">${name}${label?.automatic?' '+pill('自动','neutral'):''}
       ${r.sound_kind&&r.sound_kind!=='speech'?pill(r.sound_kind==='mixed'?'音乐中讲话':'无对白','neutral'):''}
       ${r.learned?linkBtn('learnSource','学习库填录',r.line):''}
       ${detail.termHints?.[r.line]?linkBtn('correct','用词建议',r.line):''}
       <button class="word" ${attr('seek',r.start)}>${highlight(r.text)}</button></div>
     ${tool('correct','校对第 '+r.line+' 行','edit',r.line)}</article>`
 }
-function rowsPage() {
-  const n=visibleRows.length,cur=Math.floor(offset/pageSize)+1,max=Math.ceil(n/pageSize)
-  $('#lineCount').textContent=n+' 行'+(detail.pending?' · '+detail.pending+' 行归属待核':'')
-  $('#lines').innerHTML=n?visibleRows.slice(offset,offset+pageSize).map(utterance).join(''):empty('search','此范围没有原话','调整筛选或搜索内容。')
-  $('#lines').scrollTop=0
-  $('#paginate').hidden=n<=pageSize
-  if(n>pageSize)$('#paginate').innerHTML=`<div>${cur>1?linkBtn('linesPage','上一页','-1'):''}</div><small>第 ${cur} / ${max} 页</small><div>${cur<max?linkBtn('linesPage','下一页','1'):''}</div>`
-  lastLine=-1
-}
-handlers.linesPage=step=>{
-  offset+=Number(step)*pageSize
-  ui.follow=false
-  $('#follow').checked=false
-  rowsPage()
-}
-function followLine(at){
-  if(!$('#lines'))return
-  let lo=0,hi=visibleRows.length-1,idx=-1
-  while(lo<=hi){
+// Last item at or before a playback time or scroll position.
+function atOrBefore(items,position,key){
+  let lo=0,hi=items.length
+  while(lo<hi){
     const mid=(lo+hi)>>1
-    if(visibleRows[mid].start<=at){idx=mid;lo=mid+1}else hi=mid-1
+    if(key(items[mid])<=position)lo=mid+1
+    else hi=mid
   }
-  const row=idx>=0&&at<visibleRows[idx].end?visibleRows[idx]:null
-  if(lastLine===(row?.line||-1))return
-  if(row&&ui.follow&&(idx<offset || idx>=offset+pageSize)){offset=Math.floor(idx/pageSize)*pageSize;rowsPage()}
-  $('#lines .current')?.classList.remove('current')
-  lastLine=row?.line||-1
-  if(!row)return
-  const node=$('#line'+row.line)
-  node?.classList.add('current')
-  if(node && ui.follow){
-    const list=$('#lines'),outer=list.getBoundingClientRect(),inner=node.getBoundingClientRect()
-    if(inner.top<outer.top||inner.bottom>outer.bottom)list.scrollTop+=inner.top-outer.top-outer.height*.27
+  return lo-1
+}
+function transcriptList(list,rows){
+  const range=$('#lineProgress'),count=$('#lineCount'),n=rows.length
+  const first=$('[data-op=firstLine]'),last=$('[data-op=lastLine]')
+  range.max=Math.max(1,n)
+  range.value=1
+  range.disabled=first.disabled=last.disabled=n<2
+  list.onscroll=range.oninput=first.onclick=last.onclick=null
+  list.replaceChildren()
+  if(!n){
+    count.textContent='0 行'
+    range.removeAttribute('aria-valuetext')
+    list.innerHTML=empty('search','此范围没有原话','调整筛选或搜索内容。')
+    return null
+  }
+
+  // Empty blocks reserve scroll space. Keep the block in view and its
+  // neighbours mounted, remembering measured heights as they leave the window.
+  const size=30,blocks=[],mounted=new Set()
+  for(let i=0;i<n;i+=size){
+    const block=document.createElement('div')
+    block.style.height=Math.min(size,n-i)*56+'px'
+    blocks.push(block)
+    list.append(block)
+  }
+  let center=-1,expectedTop=0,playing=-1
+  const node=i=>i<0?null:document.getElementById('line'+rows[i].line)
+  function mount(index){
+    if(center===index)return
+    center=index
+    for(const i of mounted){
+      if(Math.abs(i-index)<=1)continue
+      const block=blocks[i]
+      block.style.height=block.getBoundingClientRect().height+'px'
+      block.replaceChildren()
+      mounted.delete(i)
+    }
+    for(let i=Math.max(0,index-1);i<=Math.min(index+1,blocks.length-1);i++){
+      if(mounted.has(i))continue
+      const block=blocks[i]
+      block.innerHTML=rows.slice(i*size,(i+1)*size).map(utterance).join('')
+      block.style.height=''
+      mounted.add(i)
+    }
+    node(playing)?.classList.add('current')
+  }
+  function progress(i){
+    const r=rows[i]
+    ui.readLine=r.line
+    range.value=i+1
+    count.textContent=`${i+1} / ${n} ${n===detail.rows.length?'行':'条结果'} · ${time(r.start)}`
+    range.setAttribute('aria-valuetext',count.textContent)
+  }
+  function reveal(i,manual=false){
+    if(manual)stopFollowing()
+    mount(Math.floor(i/size))
+    const row=node(i),top=row.offsetTop
+    list.querySelector('.targetLine')?.classList.remove('targetLine')
+    if(manual)row.classList.add('targetLine')
+    if(manual||top<list.scrollTop||top+row.offsetHeight>list.scrollTop+list.clientHeight){
+      list.scrollTop=top-(manual?0:list.clientHeight*.27)
+    }
+    expectedTop=list.scrollTop
+    progress(i)
+  }
+  range.oninput=()=>reveal(+range.value-1,true)
+  first.onclick=()=>reveal(0,true)
+  last.onclick=()=>reveal(n-1,true)
+  list.onscroll=()=>{
+    if(list.scrollTop===expectedTop)return
+    stopFollowing()
+    list.querySelector('.targetLine')?.classList.remove('targetLine')
+    const index=Math.max(0,atOrBefore(blocks,list.scrollTop,b=>b.offsetTop))
+    const block=blocks[index],fraction=(list.scrollTop-block.offsetTop)/block.offsetHeight
+    const bottom=list.scrollHeight-list.clientHeight-list.scrollTop<1
+    mount(index)
+    // A newly rendered preceding block can be taller than its placeholder.
+    // Compensate without moving the user's anchor or scrolling the outer page.
+    list.scrollTop=bottom?list.scrollHeight:block.offsetTop+fraction*block.offsetHeight
+    expectedTop=list.scrollTop
+    const line=atOrBefore(block.children,expectedTop+1,r=>r.offsetTop)
+    progress(bottom?n-1:index*size+Math.max(0,line))
+  }
+  if(!ui.follow)reveal(Math.max(0,atOrBefore(rows,ui.readLine,r=>r.line)),true)
+  let preceding=-2
+  return (at,force=false)=>{
+    const i=atOrBefore(rows,at,r=>r.start)
+    const active=i>=0&&at<rows[i].end?i:-1
+    if(!force && i===preceding && active===playing)return
+    preceding=i
+    node(playing)?.classList.remove('current')
+    playing=active
+    if(ui.follow)reveal(Math.max(0,i))
+    node(playing)?.classList.add('current')
   }
 }
 handlers.follow=()=>{
   ui.follow=true
   $('#follow').checked=true
   if(ui.find||ui.speaker){ui.find='';ui.speaker='';reader()}
-  lastLine=-1
-  followLine($('#player').currentTime)
+  else ui.syncText?.($('#player').currentTime,true)
 }
 function partRange(row){
   const stamp=ms=>time(ms/1000)+'.'+String(ms%1000).padStart(3,'0')
@@ -257,7 +351,7 @@ handlers.locatePart=id=>{
   Object.assign(ui,{pane:'text',find:'',speaker:'',follow:true,at:row.start})
   reader()
   seek(row.start,false)
-  followLine(row.start)
+  ui.syncText?.(row.start,true)
   $('#line'+row.line+' .word')?.focus()
 }
 handlers.retryPart=id=>{

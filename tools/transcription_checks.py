@@ -200,6 +200,9 @@ def grouping_controls(page,app,folder,shots):
     assert app.tasks.list()[0]["state"]=="done",app.tasks.list()[0]
     show()
     original=app.detail(uid)
+    assert "speakerPreview" not in original
+    for r in original["rows"]:
+        assert r["speaker_id"] in page.locator(f"#line{r['line']} [data-op=label]").inner_text()
     page.locator("#participants [data-op=groups]").click()
     page.locator("#modal [data-op=briefSpeech]").click()
     modal("核对短发言")
@@ -317,6 +320,99 @@ def pending_controls(page,app,shots):
         assert ("已完成，1 段待核" in page.locator("body").inner_text())==bool(pending)
 
 
+def reading_controls(page,app,shots):
+    page.locator("#toast").wait_for(state="hidden")
+    folder=episode(app,uid="d"*24,duration=933)
+    uid=folder.name
+    # A plain transcript and one independent set of turns. Only line 3 has overlapping speech.
+    rows=[dict(start=i/2,end=(i+1)/2,text=("圆桌讨论" if i in (0,1804) else "合成发言")+f"第 {i+1} 句。")
+          for i in range(1865)]
+    tid=tracks.register(folder,rows,"fixture")["track"]
+    app.catalog.attach(uid,tid)
+    voices=[dict(start=i,end=min(i+2,933),speaker_id="S01" if i%4==0 else "S02") for i in range(0,933,2)]
+    voices.append(dict(start=1,end=1.5,speaker_id="S02"))
+    speakers.store(folder,voices,"fixture")
+    assert app.detail(uid)["speakerPreview"]
+    progress=page.locator("#lineProgress")
+    entries=page.locator("#lines .entry")
+
+    def in_view(line):
+        page.wait_for_function("""id=>{
+            const row=document.getElementById(id)?.getBoundingClientRect()
+            const list=document.querySelector('#lines').getBoundingClientRect()
+            return row && row.top<list.bottom && row.bottom>list.top
+        }""",arg=f"line{line}")
+        assert 0<entries.count()<=120
+
+    for width in (1280,360):
+        page.set_viewport_size({"width":width,"height":820})
+        # Line 1804 used to be trapped near the top of page 21.
+        page.evaluate("uid=>openView('detail',{uid,at:901.75})",uid)
+        page.locator("#line1804.current").wait_for()
+        in_view(1804)
+        assert page.is_checked("#follow") and progress.get_attribute("max")=="1865"
+        assert "15:01" in page.inner_text("#lineCount")
+        assert "S01" in page.inner_text("#line1804 .role") and "预览" in page.inner_text("#line1804")
+        assert "S02" in page.inner_text("#line1805 .role")
+        assert page.locator("body").evaluate("e=>e.scrollWidth<=innerWidth")
+        assert page.locator("#reader, #lines").evaluate_all("els=>els.every(e=>e.scrollWidth<=e.clientWidth+1)")
+        if shots:
+            page.locator(".transcript").screenshot(path=shots/f"长逐字稿-{width}.png",animations="disabled")
+
+        page.locator("#lines").hover()
+        page.mouse.wheel(0,-700)
+        page.wait_for_function("()=>Number(document.querySelector('#lineProgress').value)<1801")
+        assert not page.is_checked("#follow")
+        page.mouse.wheel(0,-5600)
+        page.wait_for_function("()=>Number(document.querySelector('#lineProgress').value)<1740")
+        earlier=int(progress.input_value())
+        in_view(earlier)
+        page.click('[data-op=pane][data-id=notes]')
+        page.click('[data-op=pane][data-id=text]')
+        in_view(earlier)
+        assert int(progress.input_value())==earlier and not page.is_checked("#follow")
+        progress.scroll_into_view_if_needed()
+        box=progress.bounding_box()
+        y=box["y"]+box["height"]/2
+        page.mouse.move(box["x"]+box["width"]-5,y)
+        page.mouse.down()
+        page.mouse.move(box["x"]+box["width"]/2,y,steps=5)
+        page.mouse.up()
+        midpoint=int(progress.input_value())
+        assert 900<midpoint<970
+        in_view(midpoint)
+        page.click("[data-op=firstLine]")
+        in_view(1)
+        page.click("[data-op=lastLine]")
+        in_view(1865)
+        assert page.locator("#player").evaluate("e=>e.paused && e.currentTime===901.75")
+
+        page.fill("#find","圆桌讨论")
+        assert progress.get_attribute("max")=="2" and entries.count()==2
+        page.select_option("#by","S01")
+        assert entries.count()==1 and page.inner_text("#line1 mark")=="圆桌讨论"
+        page.fill("#find","没有这句话")
+        assert not entries.count() and progress.is_disabled()
+        page.fill("#find","")
+        page.select_option("#by","?")
+        assert entries.count()==1 and "待核" in page.inner_text("#line3")
+        page.click("[data-op=follow]")
+        assert page.input_value("#by")=="" and page.is_checked("#follow")
+        page.locator("#line1804.current").wait_for()
+        in_view(1804)
+        page.click("[data-op=firstLine]")
+        page.locator("#line1 .word").click()
+        page.wait_for_function("()=>document.querySelector('#player').currentTime<5")
+        page.click("[data-op=lastLine]")
+        page.wait_for_function("()=>document.querySelector('#player').currentTime>1")
+        assert progress.input_value()=="1865" and not page.is_checked("#follow")
+        page.evaluate("document.querySelector('#player').pause()")
+        page.check("#follow")
+        page.locator("#lines .current").wait_for()
+        assert int(progress.input_value())<20
+    assert tracks.load(folder,tid)[1]["rows"]==rows
+
+
 def verify(pw, home, shots, browser=None):
     app = service.Workspace(home/"library",home/"settings",inherit=False)
     old=failed_job()
@@ -359,6 +455,7 @@ def verify(pw, home, shots, browser=None):
                 retry_controls(page,app,shots)
                 grouping_controls(page,app,folder,shots)
                 pending_controls(page,app,shots)
+                reading_controls(page,app,shots)
                 assert not errors,errors
         finally:
             http.shutdown()

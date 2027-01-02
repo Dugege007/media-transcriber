@@ -339,7 +339,7 @@ class Workspace:
             if audit:
                 result["audit"] = dict(audit, proposal=review.proposal(folder, result["track"]))
         result["diarizations"] = jobs.status(folder)["diarizations"]
-        result["groupings"] = grouping.gallery(folder,result["diarizations"],base if result["track"] else None)
+        result.update(grouping.gallery(folder,result["diarizations"],base if result["track"] else None))
         entries = []
         for rid in result["reports"]:
             try:

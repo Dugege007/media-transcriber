@@ -205,13 +205,24 @@ legend{margin:0;padding-bottom:8px;font-weight:600}
 .reading .transcript{height:calc(100dvh - 206px);min-height:494px;display:flex;flex-direction:column;gap:12px;min-width:0}
 #reader{display:flex;flex-direction:column;min-height:0;gap:13px;flex:1}
 .scroll{min-height:0;overflow:auto;flex:1;scrollbar-width:thin;scrollbar-color:#c3d3ce transparent}
+#lines{position:relative;overflow-anchor:none}
+.readingProgress{font-variant-numeric:tabular-nums}
+.readingProgress .check{flex:none}
+.readingProgress>small{display:block;font-size:12px}
+.lineRange{display:flex;align-items:center;gap:10px;margin-top:2px}
+.lineRange .textbtn{padding-inline:0}
+#lineProgress{flex:1;min-width:0;margin:0;height:24px;cursor:pointer}
+#lineProgress:disabled{cursor:default}
 .entry{display:flex;align-items:flex-start;gap:9px;border-radius:11px;padding:13px 10px;border-left:3px solid transparent;line-height:1.8}
 .entry.current{background:#eaf6ef;border-color:#217d69}
+.entry.targetLine:not(.current){background:#f2f6f4;border-color:#88aaa2}
 .entry:hover{background:#f2f6f4}
 .entry mark{background:#ffe2a1;color:inherit}
-.entry .word{display:block;text-align:left;font-size:15px;line-height:1.83;font-weight:400;padding:3px 0 0;overflow-wrap:anywhere;white-space:pre-wrap;max-width:100%}
-.entry .role{font-size:13px;font-weight:650;color:var(--tone)}
-.entry .role:hover{text-decoration:underline}
+.speechText{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 9px}
+.entry .word{display:block;flex:1 1 8em;min-width:0;text-align:left;font-size:15px;line-height:1.83;font-weight:400;overflow-wrap:anywhere;white-space:pre-wrap;max-width:100%}
+.entry .role{max-width:100%;font-size:13px;font-weight:650;color:var(--tone);border-radius:6px;padding:2px 7px;line-height:1.5;background:color-mix(in srgb,var(--tone) 9%,white)}
+.entry .role.preview{font-weight:500}
+.entry button.role:hover{text-decoration:underline}
 .time{border-radius:7px;font:12px/1.6 Consolas,monospace;background:#eef2f1;padding:2px 7px;color:#3d6460;white-space:nowrap}
 .time:hover,.current .time{background:#d6e9df;color:#154b44}
 .readerbar{display:flex;align-items:center;gap:8px}
@@ -280,7 +291,9 @@ details[open] summary{margin-bottom:9px}
  .hero p{max-width:98%;font-size:13px}.hero .btn{font-size:13px}
  .fieldgrid{grid-template-columns:minmax(0,1fr)}
  .seg button{padding:4px 10px}
- .readerbar{flex-wrap:wrap}.readerbar .search{min-width:90px}
+ .readerbar{flex-wrap:wrap;justify-content:space-between}.readerbar .search{flex-basis:100%}
+ .readerbar select{max-width:50%}
+ .readingProgress .between{gap:5px}#lineCount{font-size:12px}
  .card .album{height:106px}.item{padding:12px;gap:10px}
  .item .album{width:46px;height:48px}
  .dialogfoot{flex-wrap:wrap}.actions{gap:6px}

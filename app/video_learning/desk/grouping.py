@@ -47,9 +47,24 @@ def describe(result):
     return " · ".join(x for x in (result["label"],f"得到 {result['count']} 个声音分组",result["notice"]) if x)
 
 
+def _preview_rows(track, turns):
+    """Offer anonymous hints only for a completely unassigned transcript."""
+    if (not track or track.get("diarization") or track.get("labels")
+            or any("speaker_id" in r or "speaker_issue" in r for r in track["rows"])):
+        return {}
+    rows = {}
+    for line,row in enumerate(speakers.assign(track["rows"],turns),1):
+        if "speaker_id" in row:
+            rows[str(line)] = dict(speaker_id=row["speaker_id"])
+        elif "speaker_issue" in row:
+            rows[str(line)] = dict(speaker_issue=row["speaker_issue"],speaker_label=speakers.who(track,row))
+    return rows
+
+
 def gallery(folder, versions, track=None):
-    """Serve short clip timecodes, never voice vectors or guesses of identity."""
+    """Serve short clip timecodes and optional hints, never voice vectors or identities."""
     result = []
+    verified = 0
     for version in versions:
         try:
             data = speakers.load(folder,version)
@@ -67,9 +82,17 @@ def gallery(folder, versions, track=None):
                     anchors[sid] = [max(0,turn["start"]-1),min(turn["end"]+1,turn["start"]+12)]
             info.update(active=active,confirmed=len(confirmed),clips=clips,anchors=anchors,turnCounts=dict(counts))
             result.append(info)
+            verified += 1
+            group,turns = info,data["turns"]
         except (ValueError,OSError,KeyError,TypeError):
             result.append(dict(diarization=version,error="分段无法核验，请检查原始文件"))
-    return result
+    detail = dict(groupings=result)
+    # Never pick an arbitrary version or mix preview data into the stored speaker fields.
+    if verified==1 and group["count"]>1 and not group["count_mismatch"]:
+        rows = _preview_rows(track,turns)
+        if rows:
+            detail["speakerPreview"] = dict(diarization=group["diarization"],rows=rows)
+    return detail
 
 
 def _brief_spans(audio, turn):
